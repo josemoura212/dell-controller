@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use crate::comando::{Comando, Estado, Leitura, Modo, linha_status};
 use crate::controle::Termico;
 use crate::luz::Pedido;
-use crate::maquina::{self, Maquina};
+use crate::maquina::{self, Consumo, Maquina};
 use crate::perfis::{Nome, Perfis};
 use crate::placa::{self, Placa};
 use crate::{Registro, luz, registrar, teclas};
@@ -231,6 +231,7 @@ impl Servico {
     fn controlar(&self) {
         let mut termico = Termico::default();
         let mut registro = Registro::default();
+        let mut consumo = Consumo::default();
         loop {
             let maquina = Maquina::descobrir();
             let temperaturas = maquina.temperaturas();
@@ -252,6 +253,7 @@ impl Servico {
             registro.anotar(erros);
             let placa = self.placa.leitura();
             let leitura = Leitura {
+                cpu_w: consumo.medir(),
                 gpu_mhz: placa.mhz,
                 gpu_w: placa.watts,
                 gpu_limite_w: placa.limite_w,
