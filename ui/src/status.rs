@@ -371,7 +371,7 @@ mod tests {
         assert_eq!(Cor::ler("00FF00").unwrap().to_string(), "00FF00");
         assert_eq!(Cor::ler("5CC8F"), None);
         assert_eq!(Cor::ler("+5CC8F"), None);
-        assert_eq!(Cor::de_canais(1.0, 0.0, 0.5), Cor(0x00FF_0080));
+        assert_eq!(Cor::de_canais(1.0, 0.0, 128.0 / 255.0), Cor(0x00FF_0080));
         assert_eq!(arredondar(99.6, 100), 100);
     }
 
