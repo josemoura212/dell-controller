@@ -17,8 +17,21 @@ const ICONE: &[u8] = include_bytes!("../assets/bandeja-64.argb");
 
 type Cor = [u8; 3];
 
-const CABECA: Cor = [0xF1, 0xF3, 0xF5];
-const APAGADO: Cor = [0, 0, 0];
+/// Cores que dependem do fundo da barra.
+#[derive(Debug)]
+struct Tema {
+    cabeca: Cor,
+    apagado: Cor,
+}
+
+const BARRA_ESCURA: Tema = Tema {
+    cabeca: [0xF1, 0xF3, 0xF5],
+    apagado: [0, 0, 0],
+};
+const BARRA_CLARA: Tema = Tema {
+    cabeca: [0x1A, 0x1D, 0x23],
+    apagado: [0x7A, 0x82, 0x90],
+};
 const ROXO: Cor = [0xA0, 0x00, 0xFF];
 const VERDE_NEON: Cor = [0x39, 0xFF, 0x14];
 
@@ -64,27 +77,27 @@ fn misturar(de: Cor, para: Cor, parte: u8) -> Cor {
     [canal(r0, r1), canal(g0, g1), canal(b0, b1)]
 }
 
-fn cor_dos_olhos(status: Option<&str>) -> Cor {
+fn cor_dos_olhos(status: Option<&str>, apagado: Cor) -> Cor {
     let Some(status) = status else {
-        return APAGADO;
+        return apagado;
     };
     if campo(status, "modo") == "max" {
         return VERDE_NEON;
     }
     if matches!(campo(status, "luz"), "-" | "apagada") {
-        return APAGADO;
+        return apagado;
     }
     let brilho: u32 = campo(status, "brilho").parse().unwrap_or(0);
     let parte = u8::try_from(brilho.saturating_mul(255) / 100).unwrap_or(u8::MAX);
-    misturar(APAGADO, ROXO, parte)
+    misturar(apagado, ROXO, parte)
 }
 
-fn pintar(olhos: Cor) -> Vec<u8> {
+fn pintar(olhos: Cor, cabeca: Cor) -> Vec<u8> {
     let (pontos, _) = ICONE.as_chunks::<4>();
     pontos
         .iter()
         .flat_map(|[alfa, claro, ..]| {
-            let [r, g, b] = misturar(olhos, CABECA, *claro);
+            let [r, g, b] = misturar(olhos, cabeca, *claro);
             [*alfa, r, g, b]
         })
         .collect()
@@ -121,6 +134,7 @@ fn resumo(status: Option<&str>) -> Vec<String> {
 struct Bandeja {
     comandos: Sender<Option<String>>,
     status: Option<String>,
+    tema: &'static Tema,
 }
 
 impl Bandeja {
@@ -183,7 +197,10 @@ impl Tray for Bandeja {
         vec![Icon {
             width: LADO,
             height: LADO,
-            data: pintar(cor_dos_olhos(self.status.as_deref())),
+            data: pintar(
+                cor_dos_olhos(self.status.as_deref(), self.tema.apagado),
+                self.tema.cabeca,
+            ),
         }]
     }
 
@@ -240,6 +257,18 @@ fn dell(comando: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&saida.stdout).trim().to_owned())
 }
 
+fn tema_do_sistema() -> &'static Tema {
+    let saida = Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .output();
+    // Sem gsettings não há como saber o tema: fica o ícone para barra escura.
+    if saida.is_ok_and(|saida| saida.stdout.trim_ascii() == b"'prefer-light'") {
+        &BARRA_CLARA
+    } else {
+        &BARRA_ESCURA
+    }
+}
+
 fn registrar(mensagem: &str) {
     // Se o próprio stderr falhar, não sobra canal para avisar.
     let _ = writeln!(io::stderr(), "{mensagem}");
@@ -260,6 +289,7 @@ fn rodar() -> Result<()> {
     let bandeja = Bandeja {
         comandos,
         status: None,
+        tema: tema_do_sistema(),
     };
     // A barra pode subir depois deste programa no login.
     let icone = bandeja
@@ -288,7 +318,10 @@ fn rodar() -> Result<()> {
         }
         falha_anterior = falha;
         icone
-            .update(|bandeja| bandeja.status = lido.ok())
+            .update(|bandeja| {
+                bandeja.status = lido.ok();
+                bandeja.tema = tema_do_sistema();
+            })
             .context("o ícone foi encerrado")?;
     }
 }
@@ -326,10 +359,11 @@ mod tests {
 
     #[test]
     fn olhos_seguem_o_modo_e_o_brilho() {
-        assert_eq!(cor_dos_olhos(None), APAGADO);
-        let cor = |status| cor_dos_olhos(Some(status));
-        assert_eq!(cor("modo=auto luz=apagada brilho=100"), APAGADO);
-        assert_eq!(cor("modo=auto luz=espectro brilho=0"), APAGADO);
+        let apagado = BARRA_ESCURA.apagado;
+        assert_eq!(cor_dos_olhos(None, apagado), apagado);
+        let cor = |status| cor_dos_olhos(Some(status), apagado);
+        assert_eq!(cor("modo=auto luz=apagada brilho=100"), apagado);
+        assert_eq!(cor("modo=auto luz=espectro brilho=0"), apagado);
         assert_eq!(cor("modo=auto luz=espectro brilho=100"), ROXO);
         assert_eq!(cor("modo=max luz=apagada brilho=0"), VERDE_NEON);
         let [meio, ..] = cor("modo=auto luz=espectro brilho=50");
