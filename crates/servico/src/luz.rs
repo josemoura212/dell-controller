@@ -8,8 +8,6 @@ use teclado::KeyboardController;
 use crate::comando::{Luz, Velocidade};
 use crate::registrar;
 
-const DURACAO_RESPIRAR: u16 = 500;
-const DURACAO_CORES: u16 = 128;
 const LUZ_DE_FUNDO: &str = "/sys/class/leds/dell::kbd_backlight";
 
 type Pedido = (Option<Luz>, Option<u8>, Velocidade);
@@ -18,9 +16,9 @@ fn aplicar_efeito(teclado: &KeyboardController, luz: Luz, velocidade: Velocidade
     match luz {
         Luz::Fixa(cor) => teclado.set_static(cor),
         Luz::Zonas(cores) => teclado.set_four_zone_colors(cores),
-        Luz::Respirar(cor) => teclado.set_morph(cor, velocidade.duracao(DURACAO_RESPIRAR)),
-        Luz::Espectro => teclado.set_spectrum(velocidade.duracao(DURACAO_CORES)),
-        Luz::Arcoiris => teclado.set_rainbow(velocidade.duracao(DURACAO_CORES)),
+        Luz::Respirar(cor) => teclado.set_morph(cor, velocidade.duracao()),
+        Luz::Espectro => teclado.set_spectrum(velocidade.duracao()),
+        Luz::Arcoiris => teclado.set_rainbow(velocidade.duracao()),
         Luz::Apagada => teclado.remove_all_animations(),
     }
 }

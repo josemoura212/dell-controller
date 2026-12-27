@@ -117,12 +117,12 @@ impl Velocidade {
         }
     }
 
-    /// Duração maior deixa o efeito mais lento.
-    pub(crate) const fn duracao(self, media: u16) -> u16 {
+    /// Duração de cada cor: maior deixa o efeito mais lento.
+    pub(crate) const fn duracao(self) -> u16 {
         match self {
-            Self::Lenta => media.saturating_mul(2),
-            Self::Media => media,
-            Self::Rapida => media / 2,
+            Self::Lenta => 3000,
+            Self::Media => 1200,
+            Self::Rapida => 400,
         }
     }
 }
