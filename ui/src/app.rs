@@ -1,21 +1,23 @@
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
+use gpui_kit::component::color_picker::ColorPickerState;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::slider::{SliderEvent, SliderState, ValueMapping};
-use gpui_kit::{
-    App, AppContext as _, Context, Entity, Focusable as _, Rgba, Subscription, Window, rgb,
-};
+use gpui_kit::component::slider::{SliderState, ValueMapping};
+use gpui_kit::{App, AppContext as _, Context, Entity, Focusable as _, Subscription, Window, rgb};
 use smol::Timer;
 use smol::channel::Receiver;
 
+use crate::animacao;
 use crate::perfil::{self, Gravacao};
 use crate::servico::{Falha, Pedido, Resposta};
-use crate::status::{Cor, Curva, Efeito, Luz, Modo, Status, arredondar};
-use crate::theme::{self, COR_INICIAL, Destaque};
-use crate::velocidade::{self, MAXIMO_SALVAS, Velocidade};
+use crate::status::{Cor, Curva, Efeito, Luz, Modo, Status};
+use crate::theme::{self, COR_INICIAL, Paleta};
+use crate::velocidade;
 use crate::warn;
+
+mod ciclo;
+mod iluminacao;
 
 const AVISO: Duration = Duration::from_secs(4);
 const CONFIRMACAO: Duration = Duration::from_secs(4);
@@ -55,6 +57,7 @@ pub(crate) struct Painel {
     escolha: Option<Escolha>,
     geracao_de_envio: u64,
     apagando: Option<(String, Instant)>,
+    desde: Instant,
     pub(crate) hex: Entity<InputState>,
     pub(crate) nome: Entity<InputState>,
     pub(crate) seletor: Entity<ColorPickerState>,
@@ -109,6 +112,16 @@ impl Painel {
             }
         })
         .detach();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let espera = this.update_in(cx, |this, window, cx| this.quadro(window, cx));
+                let Ok(espera) = espera else {
+                    break;
+                };
+                Timer::after(espera).await;
+            }
+        })
+        .detach();
         Self {
             pedidos,
             status: Status::default(),
@@ -120,6 +133,7 @@ impl Painel {
             escolha: None,
             geracao_de_envio: 0,
             apagando: None,
+            desde: Instant::now(),
             hex,
             nome,
             seletor,
@@ -197,8 +211,28 @@ impl Painel {
         matches!(self.conexao, Conexao::Ativa)
     }
 
-    pub(crate) fn destaque(&self) -> Destaque {
-        theme::destaque(self.status.modo, self.conectado())
+    pub(crate) fn paleta(&self) -> Paleta {
+        theme::paleta(self.status.modo, self.conectado())
+    }
+
+    pub(crate) fn decorrido(&self) -> Duration {
+        self.desde.elapsed()
+    }
+
+    fn pede_pulso(&self) -> bool {
+        matches!(self.conexao, Conexao::Carregando) || self.status.corte == Some(true)
+    }
+
+    fn quadro(&self, window: &Window, cx: &mut Context<Self>) -> Duration {
+        let efeito = self.efeito().filter(|_| self.conectado());
+        let periodo = animacao::periodo(self.pede_pulso(), efeito, self.velocidade_atual());
+        match periodo {
+            Some(periodo) if window.is_window_active() => {
+                cx.notify();
+                periodo
+            }
+            _ => animacao::OCIOSO,
+        }
     }
 
     pub(crate) fn aviso(&self) -> Option<&str> {
@@ -306,262 +340,6 @@ impl Painel {
         cx.notify();
     }
 
-    pub(crate) fn velocidade_liberada(&self) -> bool {
-        self.conectado() && self.efeito().is_some_and(Efeito::usa_velocidade)
-    }
-
-    pub(crate) fn slider_de_velocidade_liberado(&self) -> bool {
-        self.velocidade_liberada() && self.status.velocidades.is_some()
-    }
-
-    pub(crate) fn velocidade_atual(&self) -> Option<u16> {
-        self.escolha.map(|e| e.ms).or(self.status.velocidade)
-    }
-
-    pub(crate) fn velocidades_salvas(&self) -> &[u16] {
-        self.status.velocidades.as_deref().unwrap_or_default()
-    }
-
-    pub(crate) fn pode_salvar_velocidade(&self) -> bool {
-        let salvas = self.velocidades_salvas();
-        self.slider_de_velocidade_liberado()
-            && salvas.len() < MAXIMO_SALVAS
-            && self
-                .velocidade_atual()
-                .is_some_and(|ms| !velocidade::e_pronta(ms) && !salvas.contains(&ms))
-    }
-
-    pub(crate) fn escolher_velocidade(
-        &mut self,
-        velocidade: Velocidade,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.velocidade_liberada() {
-            return;
-        }
-        let comando = format!("velocidade {}", velocidade.palavra());
-        self.pedir(Pedido::Comando(comando));
-        self.fixar_velocidade(velocidade.ms(), window, cx);
-    }
-
-    pub(crate) fn escolher_velocidade_salva(
-        &mut self,
-        ms: u16,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.slider_de_velocidade_liberado() {
-            return;
-        }
-        self.pedir(Pedido::Comando(format!("velocidade {ms}")));
-        self.fixar_velocidade(ms, window, cx);
-    }
-
-    fn fixar_velocidade(&mut self, ms: u16, window: &mut Window, cx: &mut Context<Self>) {
-        self.geracao_de_envio = self.geracao_de_envio.wrapping_add(1);
-        self.escolha = Some(Escolha {
-            ms,
-            desde: Instant::now(),
-            solta: true,
-            enviada: true,
-        });
-        let indice = velocidade::indice_do_ms(ms);
-        self.velocidade
-            .update(cx, |barra, cx| barra.set_value(indice, window, cx));
-        cx.notify();
-    }
-
-    pub(crate) fn salvar_velocidade(&mut self, cx: &mut Context<Self>) {
-        let Some(atual) = self
-            .velocidade_atual()
-            .filter(|_| self.pode_salvar_velocidade())
-        else {
-            return;
-        };
-        self.geracao_de_envio = self.geracao_de_envio.wrapping_add(1);
-        self.enviar_escolha_pendente();
-        self.pedir(Pedido::Comando("velocidade salvar".to_owned()));
-        if let Some(lista) = self.status.velocidades.as_mut() {
-            lista.push(atual);
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn esquecer_velocidade(&mut self, ms: u16, cx: &mut Context<Self>) {
-        if !self.slider_de_velocidade_liberado() {
-            return;
-        }
-        self.pedir(Pedido::Comando(format!("velocidade esquecer {ms}")));
-        if let Some(lista) = self.status.velocidades.as_mut() {
-            lista.retain(|&salva| salva != ms);
-        }
-        cx.notify();
-    }
-
-    fn enviar_escolha_pendente(&mut self) {
-        let Some(escolha) = self.escolha.filter(|e| !e.enviada) else {
-            return;
-        };
-        if self.slider_de_velocidade_liberado() {
-            self.pedir(Pedido::Comando(format!("velocidade {}", escolha.ms)));
-            self.escolha = Some(Escolha {
-                enviada: true,
-                ..escolha
-            });
-        } else {
-            self.escolha = None;
-        }
-    }
-
-    fn agendar_envio_da_velocidade(&mut self, window: &Window, cx: &Context<Self>) {
-        self.geracao_de_envio = self.geracao_de_envio.wrapping_add(1);
-        let geracao = self.geracao_de_envio;
-        cx.spawn_in(window, async move |this, cx| {
-            Timer::after(PAUSA_DO_ENVIO).await;
-            let _ = this.update_in(cx, |this, _, cx| {
-                if this.geracao_de_envio == geracao {
-                    this.enviar_escolha_pendente();
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn ao_mexer_na_velocidade(
-        &mut self,
-        _: &Entity<SliderState>,
-        evento: &SliderEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.slider_de_velocidade_liberado() {
-            return;
-        }
-        let (valor, solta) = match evento {
-            SliderEvent::Change(valor) => (valor, false),
-            SliderEvent::Release(valor) => (valor, true),
-        };
-        self.escolha = Some(Escolha {
-            ms: velocidade::ms_do_indice(valor.end()),
-            desde: Instant::now(),
-            solta,
-            enviada: false,
-        });
-        if solta {
-            self.agendar_envio_da_velocidade(window, cx);
-        }
-        cx.notify();
-    }
-
-    fn aplicar_luz(&mut self, luz: Luz, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.conectado() {
-            return;
-        }
-        self.status.luz = Some(luz);
-        self.pedir(Pedido::Comando(luz.comando()));
-        self.sincronizar(window, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn escolher_efeito(
-        &mut self,
-        efeito: Efeito,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let luz = Luz::montar(efeito, self.cores, self.cor_ativa());
-        if let Some(cores) = luz.cores() {
-            self.cores = cores;
-        }
-        self.aplicar_luz(luz, window, cx);
-    }
-
-    pub(crate) fn escolher_cor(&mut self, cor: Cor, window: &mut Window, cx: &mut Context<Self>) {
-        let efeito = self
-            .efeito()
-            .filter(|e| e.usa_cor())
-            .unwrap_or(Efeito::Fixa);
-        if efeito == Efeito::Zonas {
-            if let Some(zona) = self.cores.get_mut(self.zona) {
-                *zona = cor;
-            }
-        } else {
-            self.cores = [cor; 4];
-        }
-        self.aplicar_luz(Luz::montar(efeito, self.cores, cor), window, cx);
-    }
-
-    pub(crate) fn aplicar_em_todas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cores = [self.cor_ativa(); 4];
-        self.aplicar_luz(Luz::Zonas(self.cores), window, cx);
-    }
-
-    pub(crate) fn escolher_zona(
-        &mut self,
-        zona: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.zona = zona;
-        self.sincronizar(window, cx);
-        cx.notify();
-    }
-
-    fn definir_brilho(&mut self, brilho: u8, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.conectado() {
-            return;
-        }
-        self.mexeu_no_brilho = Some(Instant::now());
-        let religar = brilho > 0 && self.status.luz == Some(Luz::Apagada);
-        self.status.brilho = Some(brilho);
-        if religar {
-            self.aplicar_luz(Luz::Fixa(self.cor_ativa()), window, cx);
-        }
-        self.pedir(Pedido::Comando(format!("brilho {brilho}")));
-        cx.notify();
-    }
-
-    pub(crate) fn passo_do_brilho(
-        &mut self,
-        passo: i8,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let brilho = self.brilho_atual().saturating_add_signed(passo).min(100);
-        self.brilho.update(cx, |barra, cx| {
-            barra.set_value(f32::from(brilho), window, cx);
-        });
-        self.definir_brilho(brilho, window, cx);
-    }
-
-    fn ao_arrastar_brilho(
-        &mut self,
-        _: &Entity<SliderState>,
-        evento: &SliderEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let SliderEvent::Change(valor) = evento {
-            self.definir_brilho(arredondar(valor.start(), 100), window, cx);
-        }
-    }
-
-    fn ao_escolher_no_seletor(
-        &mut self,
-        _: &Entity<ColorPickerState>,
-        evento: &ColorPickerEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let ColorPickerEvent::Change(Some(tom)) = evento {
-            let canais = Rgba::from(*tom);
-            let cor = Cor::de_canais(canais.r, canais.g, canais.b);
-            self.escolher_cor(cor, window, cx);
-        }
-    }
-
     fn ao_digitar_nome(
         &mut self,
         campo: &Entity<InputState>,
@@ -580,30 +358,6 @@ impl Painel {
             }
             InputEvent::PressEnter { .. } => self.salvar_perfil(cx),
             InputEvent::Blur | InputEvent::Focus => {}
-        }
-    }
-
-    fn ao_digitar_hex(
-        &mut self,
-        campo: &Entity<InputState>,
-        evento: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let texto = campo.read(cx).value();
-        match evento {
-            InputEvent::Change => {
-                if let Some(cor) = Cor::ler(&texto).filter(|&cor| cor != self.cor_ativa()) {
-                    self.escolher_cor(cor, window, cx);
-                }
-            }
-            InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                if !texto.is_empty() && Cor::ler(&texto).is_none() {
-                    self.avisar("Cor inválida. Use 6 dígitos hex (ex.: 5CC8FF).".to_owned());
-                    cx.notify();
-                }
-            }
-            InputEvent::Focus => {}
         }
     }
 }
