@@ -7,7 +7,8 @@ use anyhow::{Context, Result, bail};
 
 use crate::comando::Leitura;
 use crate::controle::{
-    Alvo, PERFIL_NORMAL, PERFIL_SILENCIO, TETO_GPU_MAXIMO, Temperaturas, WATTS_INICIAIS,
+    Alvo, PERFIL_NORMAL, PERFIL_SILENCIO, PICO_DE_FABRICA, TETO_GPU_MAXIMO, Temperaturas,
+    WATTS_INICIAIS,
 };
 use crate::placa;
 
@@ -15,6 +16,7 @@ const HWMON: &str = "/sys/class/hwmon";
 const PERFIS: &str = "/sys/class/platform-profile";
 const ZONAS_TERMICAS: &str = "/sys/class/thermal";
 const LIMITE: &str = "/sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw";
+const PICO: &str = "/sys/class/powercap/intel-rapl-mmio:0/constraint_1_power_limit_uw";
 const CPUS: &str = "/sys/devices/system/cpu";
 const MICRO: u64 = 1_000_000;
 
@@ -35,6 +37,11 @@ fn ajustar(caminho: &Path, valor: &str) -> Result<()> {
     }
     // O valor fica fora da mensagem para ela não mudar a cada volta e encher o journal.
     fs::write(caminho, valor).with_context(|| format!("gravar em {}", caminho.display()))
+}
+
+fn limitar(caminho: &str, watts: u32) -> Result<()> {
+    let microwatts = u64::from(watts).saturating_mul(MICRO).to_string();
+    ajustar(Path::new(caminho), &microwatts)
 }
 
 fn anotar(erros: &mut Vec<String>, resultado: Result<()>) -> bool {
@@ -151,8 +158,8 @@ impl Maquina {
         if boost_antes {
             anotar(&mut erros, self.escrever_perfil(alvo.perfil));
         }
-        let microwatts = u64::from(alvo.watts).saturating_mul(MICRO).to_string();
-        anotar(&mut erros, ajustar(Path::new(LIMITE), &microwatts));
+        anotar(&mut erros, limitar(LIMITE, alvo.watts));
+        anotar(&mut erros, limitar(PICO, alvo.pico));
         Aplicacao {
             erros,
             boost_escrito,
@@ -166,8 +173,8 @@ pub(crate) fn restaurar() -> Result<()> {
     let mut erros = Vec::new();
     maquina.escrever_boost(0, &mut erros);
     anotar(&mut erros, maquina.escrever_perfil(PERFIL_NORMAL));
-    let microwatts = u64::from(WATTS_INICIAIS).saturating_mul(MICRO).to_string();
-    anotar(&mut erros, ajustar(Path::new(LIMITE), &microwatts));
+    anotar(&mut erros, limitar(LIMITE, WATTS_INICIAIS));
+    anotar(&mut erros, limitar(PICO, PICO_DE_FABRICA));
     anotar(&mut erros, placa::aplicar_teto(TETO_GPU_MAXIMO));
     if !erros.is_empty() {
         bail!("{}", erros.join("; "));
