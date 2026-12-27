@@ -13,12 +13,15 @@ use crate::comando::{Comando, Estado, Leitura, Modo, linha_status};
 use crate::controle::Termico;
 use crate::luz::Pedido;
 use crate::maquina::{self, Maquina};
+use crate::perfis::{Nome, Perfis};
 use crate::placa::{self, Placa};
 use crate::{Registro, luz, registrar, teclas};
 
 const SOCKET: &str = "/run/dell-controller/sock";
 const GRAVADO: &str = "/var/lib/dell-controller/estado";
 const GRAVANDO: &str = "/var/lib/dell-controller/estado.tmp";
+const PERFIS_GRAVADOS: &str = "/var/lib/dell-controller/perfis";
+const PERFIS_GRAVANDO: &str = "/var/lib/dell-controller/perfis.tmp";
 const TAMANHO_MAXIMO: usize = 128;
 const PRAZO: Duration = Duration::from_secs(2);
 const VOLTA: Duration = Duration::from_secs(1);
@@ -55,17 +58,46 @@ fn carregar() -> Estado {
     })
 }
 
-fn salvar(estado: Estado) -> Result<()> {
-    let mut arquivo = File::create(GRAVANDO).context("criar o arquivo temporário do estado")?;
-    arquivo.write_all(estado.gravar().as_bytes())?;
+fn carregar_perfis() -> Perfis {
+    match fs::read_to_string(PERFIS_GRAVADOS) {
+        Ok(texto) => {
+            let (perfis, avisos) = Perfis::ler(&texto);
+            for aviso in &avisos {
+                registrar(&format!("aviso: {aviso}"));
+            }
+            perfis
+        }
+        Err(erro) if erro.kind() == ErrorKind::NotFound => Perfis::default(),
+        Err(erro) => {
+            registrar(&format!(
+                "aviso: perfis gravados não usados ({erro}); nenhum perfil"
+            ));
+            Perfis::default()
+        }
+    }
+}
+
+fn gravar_arquivo(texto: &str, provisorio: &str, destino: &str) -> Result<()> {
+    let mut arquivo = File::create(provisorio)
+        .with_context(|| format!("criar o arquivo temporário {provisorio}"))?;
+    arquivo.write_all(texto.as_bytes())?;
     arquivo.sync_all()?;
-    fs::rename(GRAVANDO, GRAVADO).context("trocar o arquivo de estado")
+    fs::rename(provisorio, destino).with_context(|| format!("trocar o arquivo {destino}"))
+}
+
+fn salvar(estado: Estado) -> Result<()> {
+    gravar_arquivo(&estado.gravar(), GRAVANDO, GRAVADO)
+}
+
+fn salvar_perfis(guardados: &Perfis) -> Result<()> {
+    gravar_arquivo(&guardados.gravar(), PERFIS_GRAVANDO, PERFIS_GRAVADOS)
 }
 
 #[derive(Debug)]
 pub(crate) struct Servico {
     estado: Mutex<Estado>,
     leitura: Mutex<Leitura>,
+    perfis: Mutex<Perfis>,
     ordem_de_gravacao: Mutex<()>,
     luz: Sender<Pedido>,
     placa: Arc<Placa>,
@@ -85,15 +117,36 @@ impl Servico {
     }
 
     pub(crate) fn executar(&self, comando: Comando) -> String {
-        if comando == Comando::Status {
-            let estado = *travar(&self.estado);
-            let leitura = *travar(&self.leitura);
-            return linha_status(estado, leitura);
+        match comando {
+            Comando::Status => {
+                let estado = *travar(&self.estado);
+                let leitura = *travar(&self.leitura);
+                let campos = travar(&self.perfis).campos_do_status(estado);
+                format!("{} {campos}", linha_status(estado, leitura))
+            }
+            Comando::PerfilLista => travar(&self.perfis).lista(),
+            Comando::PerfilSalvar(nome) => {
+                self.mudar_perfis(|guardados, estado| guardados.salvar(nome, estado.perfil()))
+            }
+            Comando::PerfilApagar(nome) => self.mudar_perfis(|guardados, _| guardados.apagar(nome)),
+            Comando::PerfilUsar(nome) => self.usar_perfil(nome),
+            outro => self.mudar_estado(|anterior| anterior.com(outro)),
         }
+    }
+
+    fn usar_perfil(&self, nome: Nome) -> String {
+        let procurado = travar(&self.perfis).obter(nome);
+        procurado.map_or_else(
+            |erro| format!("erro: {erro:#}"),
+            |perfil| self.mudar_estado(|anterior| Ok(anterior.com_perfil(perfil))),
+        )
+    }
+
+    fn mudar_estado(&self, mudar: impl FnOnce(Estado) -> Result<Estado>) -> String {
         // Trava própria: o disco não pode segurar a trava que o laço térmico usa.
         let ordem = travar(&self.ordem_de_gravacao);
         let anterior = *travar(&self.estado);
-        let novo = match anterior.com(comando) {
+        let novo = match mudar(anterior) {
             Ok(novo) => novo,
             Err(erro) => return format!("erro: {erro:#}"),
         };
@@ -103,6 +156,25 @@ impl Servico {
         drop(ordem);
         if let Err(erro) = gravado {
             let aviso = format!("erro: aplicado, mas o estado não foi gravado: {erro:#}");
+            registrar(&aviso);
+            return aviso;
+        }
+        "ok".to_owned()
+    }
+
+    fn mudar_perfis(&self, mudar: impl FnOnce(&Perfis, Estado) -> Result<Perfis>) -> String {
+        let ordem = travar(&self.ordem_de_gravacao);
+        let estado = *travar(&self.estado);
+        let atuais = travar(&self.perfis).clone();
+        let novos = match mudar(&atuais, estado) {
+            Ok(novos) => novos,
+            Err(erro) => return format!("erro: {erro:#}"),
+        };
+        *travar(&self.perfis) = novos.clone();
+        let gravado = salvar_perfis(&novos);
+        drop(ordem);
+        if let Err(erro) = gravado {
+            let aviso = format!("erro: aplicado, mas os perfis não foram gravados: {erro:#}");
             registrar(&aviso);
             return aviso;
         }
@@ -205,6 +277,7 @@ pub(crate) fn rodar() -> Result<()> {
     let servico = Arc::new(Servico {
         estado: Mutex::new(estado),
         leitura: Mutex::new(Leitura::default()),
+        perfis: Mutex::new(carregar_perfis()),
         ordem_de_gravacao: Mutex::new(()),
         luz,
         placa: Arc::new(Placa::default()),
