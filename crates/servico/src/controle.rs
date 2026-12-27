@@ -1,10 +1,10 @@
 use crate::comando::Modo;
+use crate::curva::Curva;
 
 pub(crate) const PERFIL_MANUAL: &str = "custom";
 pub(crate) const PERFIL_SILENCIO: &str = "quiet";
 pub(crate) const PERFIL_NORMAL: &str = "balanced";
 
-const CURVA: [(u32, u32); 5] = [(50, 0), (60, 60), (70, 130), (80, 210), (86, 255)];
 const DESCIDA_POR_VOLTA: u8 = 6;
 pub(crate) const WATTS_INICIAIS: u32 = 45;
 const WATTS_MINIMOS: u32 = 30;
@@ -18,19 +18,6 @@ const DEGRAU_GPU: u32 = 150;
 const TETO_GPU_MINIMO: u32 = 900;
 // Acima disto a placa cai do barramento (Xid 79).
 pub(crate) const TETO_GPU_MAXIMO: u32 = 2100;
-
-pub(crate) fn boost_da_curva(temperatura: u32) -> u8 {
-    for ((t0, b0), (t1, b1)) in CURVA.into_iter().zip(CURVA.into_iter().skip(1)) {
-        if temperatura <= t1 {
-            let avanco = temperatura
-                .saturating_sub(t0)
-                .saturating_mul(b1.saturating_sub(b0));
-            let boost = b0.saturating_add(avanco.checked_div(t1.saturating_sub(t0)).unwrap_or(0));
-            return u8::try_from(boost).unwrap_or(u8::MAX);
-        }
-    }
-    u8::MAX
-}
 
 fn passo_boost(anterior: u8, alvo: u8) -> u8 {
     alvo.max(anterior.saturating_sub(DESCIDA_POR_VOLTA))
@@ -171,7 +158,12 @@ impl Default for Termico {
 }
 
 impl Termico {
-    pub(crate) fn passo(&mut self, modo: Modo, temperaturas: Option<Temperaturas>) -> Alvo {
+    pub(crate) fn passo(
+        &mut self,
+        modo: Modo,
+        curva: Curva,
+        temperaturas: Option<Temperaturas>,
+    ) -> Alvo {
         if modo == Modo::Silencio && self.modo_anterior != Some(Modo::Silencio) {
             self.zerar_boost = true;
         }
@@ -203,7 +195,7 @@ impl Termico {
             Modo::Max => self.manual(u8::MAX, temperaturas),
             Modo::Auto => {
                 let boost = temperaturas.map_or(self.boost, |t| {
-                    passo_boost(self.boost, boost_da_curva(t.maior))
+                    passo_boost(self.boost, curva.boost(t.maior))
                 });
                 self.manual(boost, temperaturas)
             }
@@ -263,14 +255,21 @@ mod tests {
     }
 
     #[test]
-    fn interpola_a_curva() {
-        assert_eq!(boost_da_curva(20), 0);
-        assert_eq!(boost_da_curva(50), 0);
-        assert_eq!(boost_da_curva(55), 30);
-        assert_eq!(boost_da_curva(70), 130);
-        assert_eq!(boost_da_curva(75), 170);
-        assert_eq!(boost_da_curva(86), 255);
-        assert_eq!(boost_da_curva(100), 255);
+    fn auto_segue_a_curva_recebida() {
+        let boost = |curva| {
+            Termico::default()
+                .passo(Modo::Auto, curva, Some(temperaturas(60)))
+                .boost
+        };
+        assert_eq!(boost(Curva::padrao()), Some(60));
+        assert_eq!(boost(Curva::silenciosa()), Some(15));
+    }
+
+    #[test]
+    fn corte_de_95_vale_com_qualquer_curva() {
+        let alvo =
+            Termico::default().passo(Modo::Auto, Curva::silenciosa(), Some(temperaturas(95)));
+        assert_eq!((alvo.boost, alvo.corte), (Some(255), true));
     }
 
     #[test]
@@ -335,32 +334,40 @@ mod tests {
 
     #[test]
     fn silencio_zera_o_boost_uma_vez() {
+        let curva = Curva::padrao();
         let mut termico = Termico::default();
-        termico.passo(Modo::Max, Some(temperaturas(60)));
+        termico.passo(Modo::Max, curva, Some(temperaturas(60)));
         assert_eq!(
-            termico.passo(Modo::Silencio, Some(temperaturas(60))).boost,
+            termico
+                .passo(Modo::Silencio, curva, Some(temperaturas(60)))
+                .boost,
             Some(0)
         );
         termico.boost_escrito(Some(0));
         assert_eq!(
-            termico.passo(Modo::Silencio, Some(temperaturas(60))).boost,
+            termico
+                .passo(Modo::Silencio, curva, Some(temperaturas(60)))
+                .boost,
             None
         );
     }
 
     #[test]
     fn tres_voltas_sem_temperatura_ligam_a_emergencia() {
+        let curva = Curva::padrao();
         let mut termico = Termico::default();
-        termico.passo(Modo::Silencio, None);
-        termico.passo(Modo::Silencio, None);
-        let alvo = termico.passo(Modo::Silencio, None);
+        termico.passo(Modo::Silencio, curva, None);
+        termico.passo(Modo::Silencio, curva, None);
+        let alvo = termico.passo(Modo::Silencio, curva, None);
         assert_eq!(
             (alvo.perfil, alvo.boost, alvo.watts),
             (PERFIL_MANUAL, Some(255), 30)
         );
         termico.boost_escrito(alvo.boost);
         assert_eq!(
-            termico.passo(Modo::Silencio, Some(temperaturas(60))).boost,
+            termico
+                .passo(Modo::Silencio, curva, Some(temperaturas(60)))
+                .boost,
             Some(0)
         );
     }

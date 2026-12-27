@@ -47,9 +47,11 @@ pub(crate) fn travar<T>(trava: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn carregar() -> Estado {
-    let lido = fs::read_to_string(GRAVADO)
-        .context("ler o arquivo")
-        .and_then(|texto| Estado::ler(&texto));
+    let texto = fs::read_to_string(GRAVADO).context("ler o arquivo");
+    if let Some(aviso) = texto.as_deref().ok().and_then(Estado::aviso_da_curva) {
+        registrar(&format!("aviso: {aviso}"));
+    }
+    let lido = texto.and_then(|texto| Estado::ler(&texto));
     lido.unwrap_or_else(|erro| {
         registrar(&format!(
             "aviso: estado gravado não usado ({erro:#}); usando auto"
@@ -187,8 +189,8 @@ impl Servico {
         loop {
             let maquina = Maquina::descobrir();
             let temperaturas = maquina.temperaturas();
-            let modo = travar(&self.estado).modo;
-            let alvo = termico.passo(modo, temperaturas);
+            let Estado { modo, curva, .. } = *travar(&self.estado);
+            let alvo = termico.passo(modo, curva, temperaturas);
             self.placa.definir_teto(alvo.teto_gpu);
             let aplicacao = maquina.aplicar(alvo);
             if aplicacao.boost_escrito {

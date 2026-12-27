@@ -2,6 +2,7 @@ use std::fmt;
 
 use anyhow::{Context, Result, bail};
 
+use crate::curva::Curva;
 use crate::perfis::{Nome, Perfil};
 
 pub(crate) type Cor = [u8; 3];
@@ -261,6 +262,7 @@ pub(crate) enum Comando {
     Suspender,
     Retomar,
     Bateria(Bateria),
+    Curva(Curva),
     PerfilSalvar(Nome),
     PerfilUsar(Nome),
     PerfilApagar(Nome),
@@ -284,6 +286,7 @@ impl Comando {
             ["luz", tipo, cores @ ..] => Self::Luz(Luz::de_partes(tipo, cores)?),
             ["brilho", valor] => Self::Brilho(ler_brilho(valor)?),
             ["bateria", valor] => Self::Bateria(Bateria::ler(valor)?),
+            ["curva", pontos @ ..] => Self::Curva(Curva::ler(pontos)?),
             ["velocidade", "salvar"] => Self::SalvarVelocidade,
             ["velocidade", "esquecer", valor] => Self::EsquecerVelocidade(Velocidade::ler(valor)?),
             ["velocidade", valor] => Self::Velocidade(Velocidade::ler(valor)?),
@@ -307,6 +310,7 @@ pub(crate) struct Estado {
     pub(crate) velocidade: Velocidade,
     salvas: Salvas,
     pub(crate) bateria: Bateria,
+    pub(crate) curva: Curva,
     /// Passageira: não vai para o arquivo, então um reinício volta com a luz escolhida.
     suspensa: bool,
 }
@@ -322,9 +326,17 @@ impl Default for Estado {
             velocidade: Velocidade::MEDIA,
             salvas: Salvas::default(),
             bateria: Bateria::Meio,
+            curva: Curva::padrao(),
             suspensa: false,
         }
     }
+}
+
+fn curva_gravada(texto: &str) -> Result<Curva> {
+    let valor = texto.lines().find_map(|linha| linha.strip_prefix("curva="));
+    valor
+        .context("campo curva ausente")
+        .and_then(Curva::ler_gravada)
 }
 
 pub(crate) fn ou_traco<T: fmt::Display>(valor: Option<T>) -> String {
@@ -370,6 +382,7 @@ impl Estado {
                 ..self
             },
             Comando::Bateria(bateria) => Self { bateria, ..self },
+            Comando::Curva(curva) => Self { curva, ..self },
             Comando::SalvarVelocidade => Self {
                 salvas: self.salvas.guardar(self.velocidade)?,
                 ..self
@@ -392,6 +405,7 @@ impl Estado {
             brilho: self.brilho,
             velocidade: self.velocidade,
             bateria: self.bateria,
+            curva: self.curva,
         }
     }
 
@@ -407,6 +421,7 @@ impl Estado {
             brilho: perfil.brilho,
             velocidade: perfil.velocidade,
             bateria: perfil.bateria,
+            curva: perfil.curva,
             suspensa: false,
             ..self
         }
@@ -440,15 +455,22 @@ impl Estado {
 
     pub(crate) fn gravar(self) -> String {
         format!(
-            "modo={}\nluz={}\nultima_luz={}\nbrilho={}\nvelocidade={}\nvelocidades={}\nbateria={}\n",
+            "modo={}\nluz={}\nultima_luz={}\nbrilho={}\nvelocidade={}\nvelocidades={}\nbateria={}\ncurva={}\n",
             self.modo.nome(),
             ou_traco(self.luz),
             self.ultima_luz,
             ou_traco(self.brilho),
             self.velocidade,
             self.salvas,
-            self.bateria.nome()
+            self.bateria.nome(),
+            self.curva
         )
+    }
+
+    pub(crate) fn aviso_da_curva(texto: &str) -> Option<String> {
+        curva_gravada(texto)
+            .err()
+            .map(|erro| format!("curva gravada não usada ({erro:#}); usando a padrão"))
     }
 
     pub(crate) fn ler(texto: &str) -> Result<Self> {
@@ -477,6 +499,7 @@ impl Estado {
             velocidade: velocidade.unwrap_or(Velocidade::MEDIA),
             salvas: campo("velocidades").map_or_default(Salvas::ler),
             bateria: campo("bateria").and_then(Bateria::ler).unwrap_or_default(),
+            curva: curva_gravada(texto).unwrap_or_default(),
             suspensa: false,
         })
     }
@@ -501,7 +524,7 @@ pub(crate) fn linha_status(estado: Estado, leitura: Leitura) -> String {
     format!(
         "modo={} cpu_c={} gpu_c={} cpu_rpm={} gpu_rpm={} boost={} limite_w={} cpu_mhz={} \
          luz={} brilho={} gpu_mhz={} gpu_w={} gpu_limite_w={} corte={} velocidade={} velocidades={} \
-         suspensa={} bateria={}",
+         suspensa={} bateria={} curva={}",
         estado.modo.nome(),
         ou_traco(leitura.cpu_c),
         ou_traco(leitura.gpu_c),
@@ -519,7 +542,8 @@ pub(crate) fn linha_status(estado: Estado, leitura: Leitura) -> String {
         estado.velocidade,
         estado.salvas,
         if estado.suspensa { "sim" } else { "nao" },
-        estado.bateria.nome()
+        estado.bateria.nome(),
+        estado.curva
     )
 }
 
@@ -543,6 +567,7 @@ fn rotulo(chave: &str) -> (&str, &str) {
         "velocidades" => ("Velocidades salvas", ""),
         "suspensa" => ("Luz suspensa", ""),
         "bateria" => ("Brilho na bateria", ""),
+        "curva" => ("Curva da ventoinha", ""),
         "perfil" => ("Perfil", ""),
         "perfis" => ("Perfis", ""),
         outra => (outra, ""),
@@ -705,7 +730,7 @@ mod tests {
         let livre = aplicar(livre, "velocidade salvar").unwrap();
         let gravado = livre.gravar();
         assert!(
-            gravado.ends_with("velocidade=1800\nvelocidades=1800\nbateria=meio\n"),
+            gravado.ends_with("velocidade=1800\nvelocidades=1800\nbateria=meio\ncurva=padrao\n"),
             "{gravado}"
         );
         assert_eq!(Estado::ler(&gravado).unwrap(), livre);
@@ -734,7 +759,7 @@ mod tests {
             linha_status(estado, leitura),
             "modo=auto cpu_c=72 gpu_c=- cpu_rpm=- gpu_rpm=- boost=122 limite_w=- cpu_mhz=- \
              luz=fixa:FFFFFF brilho=80 gpu_mhz=- gpu_w=- gpu_limite_w=- corte=nao \
-             velocidade=media velocidades=- suspensa=nao bateria=meio"
+             velocidade=media velocidades=- suspensa=nao bateria=meio curva=padrao"
         );
     }
 
@@ -745,7 +770,7 @@ mod tests {
         let estado = aplicar(estado, "velocidade salvar").unwrap();
         let estado = aplicar(estado, "velocidade 1800").unwrap();
         let estado = aplicar(estado, "velocidade salvar").unwrap();
-        let fim = "suspensa=nao bateria=meio";
+        let fim = "suspensa=nao bateria=meio curva=padrao";
         assert!(status(estado).ends_with(&format!("velocidade=1800 velocidades=1800,2500 {fim}")));
         let rapida = aplicar(estado, "velocidade rapida").unwrap();
         assert!(
@@ -862,13 +887,13 @@ mod tests {
         assert_eq!(Estado::default().bateria, Bateria::Meio);
         let apagada = aplicar(Estado::default(), "bateria apagada").unwrap();
         assert_eq!(apagada.bateria, Bateria::Apagada);
-        assert!(apagada.gravar().ends_with("bateria=apagada\n"));
+        assert!(apagada.gravar().contains("bateria=apagada\n"));
         assert_eq!(Estado::ler(&apagada.gravar()).unwrap(), apagada);
         for nome in ["igual", "meio", "apagada"] {
             let estado = aplicar(Estado::default(), &format!("bateria {nome}")).unwrap();
             assert_eq!(Estado::ler(&estado.gravar()).unwrap(), estado, "{nome}");
             assert!(
-                status_de(estado).ends_with(&format!("bateria={nome}")),
+                status_de(estado).ends_with(&format!("bateria={nome} curva=padrao")),
                 "{nome}"
             );
         }
@@ -930,6 +955,103 @@ mod tests {
         let texto = format!("{base}velocidades=900,800,700,600,500,400,1000\n");
         let estado = Estado::ler(&texto).unwrap();
         assert_eq!(estado.salvas.to_string(), "500,600,700,800,900");
+    }
+
+    #[test]
+    fn le_o_comando_de_curva() {
+        let pedido = |linha| Comando::ler(linha).unwrap();
+        assert_eq!(pedido("curva padrao"), Comando::Curva(Curva::padrao()));
+        assert_eq!(
+            pedido("curva silenciosa"),
+            Comando::Curva(Curva::silenciosa())
+        );
+        let livre = Curva::ler_gravada("50:0,65:40,75:110,82:200,86:255").unwrap();
+        assert_eq!(
+            pedido("curva 50:0 65:40 75:110 82:200 86:255"),
+            Comando::Curva(livre)
+        );
+        for invalido in ["curva", "curva 50:0", "curva 50:0 86:254", "curva rapida"] {
+            assert!(Comando::ler(invalido).is_err(), "{invalido}");
+        }
+    }
+
+    #[test]
+    fn curva_invalida_nao_muda_o_estado() {
+        let silenciosa = aplicar(Estado::default(), "curva silenciosa").unwrap();
+        assert!(aplicar(silenciosa, "curva 50:0 86:254").is_err());
+        assert_eq!(silenciosa.curva, Curva::silenciosa());
+    }
+
+    #[test]
+    fn curva_e_gravada_e_o_padrao_e_a_padrao() {
+        assert_eq!(Estado::default().curva, Curva::padrao());
+        for linha in [
+            "curva padrao",
+            "curva silenciosa",
+            "curva 50:0 65:40 75:110 82:200 86:255",
+        ] {
+            let estado = aplicar(Estado::default(), linha).unwrap();
+            assert_eq!(Estado::ler(&estado.gravar()).unwrap(), estado, "{linha}");
+            assert!(
+                status_de(estado).ends_with(&format!("curva={}", estado.curva)),
+                "{linha}"
+            );
+        }
+        let livre = aplicar(Estado::default(), "curva 50:0 65:40 75:110 82:200 86:255").unwrap();
+        assert!(
+            livre
+                .gravar()
+                .ends_with("curva=50:0,65:40,75:110,82:200,86:255\n")
+        );
+        assert!(status_de(livre).ends_with("curva=50:0,65:40,75:110,82:200,86:255"));
+    }
+
+    #[test]
+    fn status_mostra_o_nome_se_os_pontos_forem_de_uma_pronta() {
+        let igual = aplicar(Estado::default(), "curva 55:0 65:30 75:90 82:190 86:255").unwrap();
+        assert!(status_de(igual).ends_with("curva=silenciosa"));
+        assert_eq!(igual.curva, Curva::silenciosa());
+    }
+
+    #[test]
+    fn mudar_a_curva_nao_mexe_no_resto() {
+        let acesa = aplicar(Estado::default(), "luz arcoiris").unwrap();
+        let silenciosa = aplicar(acesa, "curva silenciosa").unwrap();
+        assert_eq!(
+            silenciosa,
+            Estado {
+                curva: Curva::silenciosa(),
+                ..acesa
+            }
+        );
+    }
+
+    #[test]
+    fn estado_antigo_ou_com_curva_estragada_usa_a_padrao_e_avisa() {
+        let base = "modo=max\nluz=espectro\nultima_luz=espectro\nbrilho=80\n";
+        let antigo = Estado::ler(base).unwrap();
+        assert_eq!(antigo.curva, Curva::padrao());
+        assert!(
+            Estado::aviso_da_curva(base)
+                .unwrap()
+                .contains("campo curva ausente")
+        );
+        for estragada in [
+            "curva=",
+            "curva=xyz",
+            "curva=50:0,86:254",
+            "curva=30:0,74:0,86:255",
+            "curva=20:0,86:255",
+        ] {
+            let texto = format!("{base}{estragada}\n");
+            let estado = Estado::ler(&texto).unwrap();
+            assert_eq!(estado.curva, Curva::padrao(), "{estragada}");
+            assert_eq!(estado.modo, Modo::Max, "{estragada}");
+            assert!(Estado::aviso_da_curva(&texto).is_some(), "{estragada}");
+        }
+        let boa = format!("{base}curva=silenciosa\n");
+        assert_eq!(Estado::ler(&boa).unwrap().curva, Curva::silenciosa());
+        assert_eq!(Estado::aviso_da_curva(&boa), None);
     }
 
     #[test]

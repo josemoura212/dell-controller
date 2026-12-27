@@ -54,7 +54,9 @@ dell brilho 50
 dell luz suspender                            # apaga o teclado sem mudar a luz escolhida
 dell luz retomar                              # volta ao efeito, brilho e velocidade de antes
 dell bateria meio                             # brilho fora da tomada: igual, meio (padrão) ou apagada
-dell perfil salvar noite                      # grava modo, luz, brilho, velocidade e bateria; mesmo nome substitui
+dell curva padrao                             # curva da ventoinha no automático: padrao ou silenciosa
+dell curva 50:0 65:40 75:110 82:200 86:255    # livre: de 2 a 6 pontos temperatura:reforço
+dell perfil salvar noite                      # grava modo, luz, brilho, velocidade, bateria e curva; mesmo nome substitui
 dell perfil usar noite                        # aplica tudo de uma vez e retoma a luz se estava suspensa
 dell perfil apagar noite
 dell perfil lista                             # nomes em ordem alfabética, separados por vírgula, ou "-"
@@ -66,7 +68,27 @@ As velocidades salvas aparecem depois das três prontas no menu da bandeja e sob
 
 `bateria` vale só fora da tomada e é gravado: `igual` usa as mesmas cores da tomada, `meio` (padrão) reduz as cores fixas, em zonas e de respirar à metade, e `apagada` apaga o teclado. Espectro e arco-íris sempre mantiveram as cores da tomada na bateria, então para eles `igual` e `meio` não mudam nada.
 
-Perfis têm de 1 a 20 caracteres entre `a-z`, `0-9`, `-` e `_` (só `-` não vale), até 10, e ficam em `/var/lib/dell-controller/perfis`. Um perfil não guarda a lista de velocidades salvas nem a suspensão. O `dell` mostra `perfil` (o primeiro, em ordem alfabética, cujos valores são iguais ao estado atual, ou `-`) e `perfis`. Perfil estragado no arquivo é ignorado e registrado no journal. A bandeja ganha o submenu "Perfis" quando há algum.
+### Curva da ventoinha
+
+No modo automático, o reforço das ventoinhas (0 a 255) segue uma curva sobre o maior valor entre as temperaturas do processador e da placa, com interpolação entre os pontos. Abaixo do primeiro ponto vale o reforço dele; acima do último, 255. A curva é gravada em `/var/lib/dell-controller/estado` e o `dell` mostra `curva=padrao`, `curva=silenciosa` ou os pontos, como `curva=50:0,65:40,75:110,82:200,86:255` (se os pontos forem os de uma pronta, mostra o nome).
+
+| Curva | Pontos (temperatura:reforço) |
+|---|---|
+| `padrao` (inicial) | 50:0 60:60 70:130 80:210 86:255 |
+| `silenciosa` | 55:0 65:30 75:90 82:190 86:255 |
+
+Uma curva livre precisa de 2 a 6 pontos, e o serviço recusa com `erro: ...` dizendo o ponto que falhou, sem mudar nada, se:
+
+- uma temperatura sair de 30 a 86 °C ou não for maior que a do ponto anterior;
+- um reforço sair de 0 a 255 ou for menor que o do ponto anterior;
+- o último ponto não tiver reforço 255;
+- a curva ficar abaixo do **piso de segurança**, conferido na curva já interpolada em cada grau inteiro: reforço 60 ou mais a partir de 75 °C, 150 ou mais a partir de 80 °C e 255 a partir de 86 °C.
+
+Exemplo: `dell curva 50:0 75:60 80:150 86:255` passa, no limite do piso, mas `dell curva 50:0 74:0 86:255` não, porque a interpolação dá 21 a 75 °C. A mesma validação vale ao ler o arquivo: arquivo antigo, sem `curva`, ou com valor inválido usa a `padrao` e registra o motivo no journal.
+
+Não mudam com a curva: o corte de 95 °C, a proteção sem leitura de temperatura, o G-Mode, o Silêncio, a descida de no máximo 6 por segundo e o limite de watts. A bandeja tem o submenu "Curva da ventoinha" com Padrão e Silenciosa; uma curva livre não marca nenhuma.
+
+Perfis têm de 1 a 20 caracteres entre `a-z`, `0-9`, `-` e `_` (só `-` não vale), até 10, e ficam em `/var/lib/dell-controller/perfis`. Um perfil não guarda a lista de velocidades salvas nem a suspensão. Perfil gravado sem curva continua valendo e usa a `padrao`. O `dell` mostra `perfil` (o primeiro, em ordem alfabética, cujos valores, curva incluída, são iguais ao estado atual, ou `-`) e `perfis`. Perfil estragado no arquivo é ignorado e registrado no journal. A bandeja ganha o submenu "Perfis" quando há algum.
 
 ### Trocar de perfil sozinho
 

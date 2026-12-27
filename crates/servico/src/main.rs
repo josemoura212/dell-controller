@@ -2,6 +2,7 @@ mod automatico;
 mod avisos;
 mod comando;
 mod controle;
+mod curva;
 mod luz;
 mod maquina;
 mod perfis;
