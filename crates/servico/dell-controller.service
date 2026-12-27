@@ -1,0 +1,21 @@
+[Unit]
+Description=Dell Controller: ventoinhas, limite do processador e luz do teclado
+After=multi-user.target
+Conflicts=nvidia-powerd.service thermald.service awccd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/dell daemon
+ExecStopPost=/usr/local/bin/dell restaurar
+Restart=on-failure
+RestartSec=2
+Group=wheel
+RuntimeDirectory=dell-controller
+StateDirectory=dell-controller
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

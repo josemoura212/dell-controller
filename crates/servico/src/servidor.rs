@@ -1,0 +1,212 @@
+use std::fs::{self, File, Permissions};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+
+use crate::comando::{Comando, Estado, Leitura, Luz, Modo, Velocidade, linha_status};
+use crate::controle::Termico;
+use crate::maquina::{self, Maquina};
+use crate::placa::{self, Placa};
+use crate::{Registro, luz, registrar, teclas};
+
+const SOCKET: &str = "/run/dell-controller/sock";
+const GRAVADO: &str = "/var/lib/dell-controller/estado";
+const GRAVANDO: &str = "/var/lib/dell-controller/estado.tmp";
+const TAMANHO_MAXIMO: usize = 128;
+const PRAZO: Duration = Duration::from_secs(2);
+const VOLTA: Duration = Duration::from_secs(1);
+
+pub(crate) fn pedir(linha: &str) -> Result<String> {
+    let mut conexao = UnixStream::connect(SOCKET)
+        .with_context(|| format!("conectar em {SOCKET} (o serviço está ligado?)"))?;
+    conexao.set_read_timeout(Some(PRAZO))?;
+    conexao.set_write_timeout(Some(PRAZO))?;
+    writeln!(conexao, "{linha}").context("enviar comando ao serviço")?;
+    let mut resposta = String::new();
+    conexao
+        .read_to_string(&mut resposta)
+        .context("ler resposta do serviço")?;
+    if resposta.is_empty() {
+        bail!("o serviço fechou a conexão sem responder");
+    }
+    Ok(resposta.trim_end().to_owned())
+}
+
+pub(crate) fn travar<T>(trava: &Mutex<T>) -> MutexGuard<'_, T> {
+    trava.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn carregar() -> Estado {
+    let lido = fs::read_to_string(GRAVADO)
+        .context("ler o arquivo")
+        .and_then(|texto| Estado::ler(&texto));
+    lido.unwrap_or_else(|erro| {
+        registrar(&format!(
+            "aviso: estado gravado não usado ({erro:#}); usando auto"
+        ));
+        Estado::default()
+    })
+}
+
+fn salvar(estado: Estado) -> Result<()> {
+    let mut arquivo = File::create(GRAVANDO).context("criar o arquivo temporário do estado")?;
+    arquivo.write_all(estado.gravar().as_bytes())?;
+    arquivo.sync_all()?;
+    fs::rename(GRAVANDO, GRAVADO).context("trocar o arquivo de estado")
+}
+
+#[derive(Debug)]
+pub(crate) struct Servico {
+    estado: Mutex<Estado>,
+    leitura: Mutex<Leitura>,
+    ordem_de_gravacao: Mutex<()>,
+    luz: Sender<(Option<Luz>, Option<u8>, Velocidade)>,
+    placa: Arc<Placa>,
+}
+
+impl Servico {
+    fn enviar_luz(&self, estado: Estado) {
+        let pedido = (estado.luz, estado.brilho, estado.velocidade);
+        if self.luz.send(pedido).is_err() {
+            registrar("erro: a thread da luz parou");
+        }
+    }
+
+    pub(crate) fn executar(&self, comando: Comando) -> String {
+        if comando == Comando::Status {
+            let estado = *travar(&self.estado);
+            let leitura = *travar(&self.leitura);
+            return linha_status(estado, leitura);
+        }
+        // Trava própria: o disco não pode segurar a trava que o laço térmico usa.
+        let ordem = travar(&self.ordem_de_gravacao);
+        let anterior = *travar(&self.estado);
+        let novo = anterior.com(comando);
+        *travar(&self.estado) = novo;
+        self.enviar_luz(novo);
+        let gravado = salvar(novo);
+        drop(ordem);
+        if let Err(erro) = gravado {
+            let aviso = format!("erro: aplicado, mas o estado não foi gravado: {erro:#}");
+            registrar(&aviso);
+            return aviso;
+        }
+        "ok".to_owned()
+    }
+
+    fn controlar(&self) {
+        let mut termico = Termico::default();
+        let mut registro = Registro::default();
+        loop {
+            let maquina = Maquina::descobrir();
+            let temperaturas = maquina.temperaturas();
+            let modo = travar(&self.estado).modo;
+            let alvo = termico.passo(modo, temperaturas);
+            self.placa.definir_teto(alvo.teto_gpu);
+            let aplicacao = maquina.aplicar(alvo);
+            if aplicacao.boost_escrito {
+                termico.boost_escrito(alvo.boost);
+            }
+            let mut erros = aplicacao.erros;
+            if modo != Modo::Silencio {
+                erros.extend(maquina::liberar_frequencia());
+            }
+            if temperaturas.is_none() {
+                erros.push("leitura de temperatura falhou".to_owned());
+            }
+            registro.anotar(erros);
+            let placa = self.placa.leitura();
+            let leitura = Leitura {
+                gpu_mhz: placa.mhz,
+                gpu_w: placa.watts,
+                gpu_limite_w: placa.limite_w,
+                corte: alvo.corte,
+                ..maquina.leitura()
+            };
+            *travar(&self.leitura) = leitura;
+            thread::sleep(VOLTA);
+        }
+    }
+}
+
+fn abrir_socket() -> Result<UnixListener> {
+    if let Err(erro) = fs::remove_file(SOCKET)
+        && erro.kind() != ErrorKind::NotFound
+    {
+        return Err(erro).context("remover o socket antigo");
+    }
+    let socket = UnixListener::bind(SOCKET).with_context(|| format!("abrir {SOCKET}"))?;
+    fs::set_permissions(SOCKET, Permissions::from_mode(0o660)).context("permissão do socket")?;
+    Ok(socket)
+}
+
+fn ler_pedido(conexao: &UnixStream) -> Result<Comando> {
+    let limite = u64::try_from(TAMANHO_MAXIMO)?.saturating_add(1);
+    let mut linha = String::new();
+    BufReader::new(conexao.take(limite))
+        .read_line(&mut linha)
+        .context("ler o comando")?;
+    if linha.len() > TAMANHO_MAXIMO {
+        bail!("comando com mais de {TAMANHO_MAXIMO} bytes");
+    }
+    Comando::ler(&linha)
+}
+
+fn atender(servico: &Servico, mut conexao: &UnixStream) -> Result<()> {
+    conexao.set_read_timeout(Some(PRAZO))?;
+    conexao.set_write_timeout(Some(PRAZO))?;
+    let resposta = ler_pedido(conexao).map_or_else(
+        |erro| format!("erro: {erro:#}"),
+        |comando| servico.executar(comando),
+    );
+    writeln!(conexao, "{resposta}").context("responder")
+}
+
+fn aceitar(servico: &Arc<Servico>, socket: &UnixListener) {
+    for conexao in socket.incoming() {
+        let servico = Arc::clone(servico);
+        let resultado = conexao.and_then(|conexao| {
+            // Uma thread por conexão: um cliente lento não atrasa os outros.
+            thread::Builder::new().spawn(move || {
+                if let Err(erro) = atender(&servico, &conexao) {
+                    registrar(&format!("socket: {erro:#}"));
+                }
+            })
+        });
+        if let Err(erro) = resultado {
+            registrar(&format!("socket: conexão recusada: {erro}"));
+            thread::sleep(VOLTA);
+        }
+    }
+}
+
+pub(crate) fn rodar() -> Result<()> {
+    for erro in maquina::liberar_frequencia() {
+        registrar(&erro);
+    }
+    let estado = carregar();
+    let socket = abrir_socket()?;
+    let (luz, pedidos) = mpsc::channel();
+    let servico = Arc::new(Servico {
+        estado: Mutex::new(estado),
+        leitura: Mutex::new(Leitura::default()),
+        ordem_de_gravacao: Mutex::new(()),
+        luz,
+        placa: Arc::new(Placa::default()),
+    });
+    placa::iniciar(&servico.placa)?;
+    servico.enviar_luz(estado);
+    thread::Builder::new().spawn(move || luz::cuidar(&pedidos))?;
+    let teclado = Arc::clone(&servico);
+    thread::Builder::new().spawn(move || teclas::vigiar(&teclado))?;
+    let clientes = Arc::clone(&servico);
+    thread::Builder::new().spawn(move || aceitar(&clientes, &socket))?;
+    servico.controlar();
+    Ok(())
+}
