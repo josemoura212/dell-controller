@@ -242,6 +242,7 @@ impl Servico {
                 termico.boost_escrito(alvo.boost);
             }
             let mut erros = aplicacao.erros;
+            erros.extend(maquina::definir_energia(modo.energia()));
             if modo != Modo::Silencio {
                 erros.extend(maquina::liberar_frequencia());
             }

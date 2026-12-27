@@ -7,6 +7,8 @@ use crate::perfis::{Nome, Perfil};
 
 pub(crate) type Cor = [u8; 3];
 
+pub(crate) const ENERGIA_EQUILIBRADA: &str = "balance_performance";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Modo {
     Auto,
@@ -20,6 +22,15 @@ impl Modo {
             Self::Auto => "auto",
             Self::Max => "max",
             Self::Silencio => "silencio",
+        }
+    }
+
+    /// Preferência entre desempenho e consumo que o processador usa para subir a frequência.
+    pub(crate) const fn energia(self) -> &'static str {
+        match self {
+            Self::Auto => ENERGIA_EQUILIBRADA,
+            Self::Max => "performance",
+            Self::Silencio => "power",
         }
     }
 

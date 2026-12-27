@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use crate::comando::Leitura;
+use crate::comando::{ENERGIA_EQUILIBRADA, Leitura};
 use crate::controle::{
     Alvo, PERFIL_NORMAL, PERFIL_SILENCIO, PICO_DE_FABRICA, TETO_GPU_MAXIMO, Temperaturas,
     WATTS_INICIAIS,
@@ -176,10 +176,24 @@ pub(crate) fn restaurar() -> Result<()> {
     anotar(&mut erros, limitar(LIMITE, WATTS_INICIAIS));
     anotar(&mut erros, limitar(PICO, PICO_DE_FABRICA));
     anotar(&mut erros, placa::aplicar_teto(TETO_GPU_MAXIMO));
+    erros.extend(definir_energia(ENERGIA_EQUILIBRADA));
     if !erros.is_empty() {
         bail!("{}", erros.join("; "));
     }
     Ok(())
+}
+
+// Repetido a cada volta: o power-profiles-daemon vê o perfil `quiet` da Dell, passa para
+// `power-saver` e continua nele depois que o modo muda.
+pub(crate) fn definir_energia(preferencia: &str) -> Vec<String> {
+    let mut erros = Vec::new();
+    for pasta in frequencias() {
+        let arquivo = pasta.join("energy_performance_preference");
+        if arquivo.exists() {
+            anotar(&mut erros, ajustar(&arquivo, preferencia));
+        }
+    }
+    erros
 }
 
 pub(crate) fn liberar_frequencia() -> Vec<String> {
