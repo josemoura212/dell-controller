@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-use crate::comando::{Comando, Estado, Leitura, Luz, Modo, Velocidade, linha_status};
+use crate::comando::{Comando, Estado, Leitura, Modo, linha_status};
 use crate::controle::Termico;
+use crate::luz::Pedido;
 use crate::maquina::{self, Maquina};
 use crate::placa::{self, Placa};
 use crate::{Registro, luz, registrar, teclas};
@@ -66,13 +67,18 @@ pub(crate) struct Servico {
     estado: Mutex<Estado>,
     leitura: Mutex<Leitura>,
     ordem_de_gravacao: Mutex<()>,
-    luz: Sender<(Option<Luz>, Option<u8>, Velocidade)>,
+    luz: Sender<Pedido>,
     placa: Arc<Placa>,
 }
 
 impl Servico {
     fn enviar_luz(&self, estado: Estado) {
-        let pedido = (estado.luz, estado.brilho, estado.velocidade);
+        let pedido = (
+            estado.luz,
+            estado.brilho_aplicado(),
+            estado.velocidade,
+            estado.bateria,
+        );
         if self.luz.send(pedido).is_err() {
             registrar("erro: a thread da luz parou");
         }
