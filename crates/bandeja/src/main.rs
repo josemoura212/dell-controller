@@ -9,10 +9,18 @@ use ksni::menu::{RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{Icon, MenuItem, ToolTip, Tray};
 
 const DELL: &str = "/usr/local/bin/dell";
-const INTERVALO: Duration = Duration::from_secs(2);
+const INTERVALO: Duration = Duration::from_secs(1);
 const LADO: i32 = 64;
+/// Cabeça branca e olhos pretos: o quanto falta para o branco diz onde pintar o olho.
 /// Gerado de `assets/bandeja.svg` por `ferramentas/gerar-icone.sh`.
 const ICONE: &[u8] = include_bytes!("../assets/bandeja-64.argb");
+
+type Cor = [u8; 3];
+
+const CABECA: Cor = [0xF1, 0xF3, 0xF5];
+const APAGADO: Cor = [0, 0, 0];
+const ROXO: Cor = [0xA0, 0x00, 0xFF];
+const VERDE_NEON: Cor = [0x39, 0xFF, 0x14];
 
 const MODOS: [(&str, &str); 3] = [
     ("Silêncio", "silencio"),
@@ -41,6 +49,45 @@ fn campo<'a>(status: &'a str, nome: &str) -> &'a str {
         .filter_map(|par| par.split_once('='))
         .find(|(chave, _)| *chave == nome)
         .map_or("-", |(_, valor)| valor)
+}
+
+fn misturar(de: Cor, para: Cor, parte: u8) -> Cor {
+    let peso = u32::from(parte);
+    let resto = u32::from(u8::MAX.saturating_sub(parte));
+    let canal = |a: u8, b: u8| {
+        let soma = u32::from(a)
+            .saturating_mul(resto)
+            .saturating_add(u32::from(b).saturating_mul(peso));
+        u8::try_from(soma / 255).unwrap_or(u8::MAX)
+    };
+    let ([r0, g0, b0], [r1, g1, b1]) = (de, para);
+    [canal(r0, r1), canal(g0, g1), canal(b0, b1)]
+}
+
+fn cor_dos_olhos(status: Option<&str>) -> Cor {
+    let Some(status) = status else {
+        return APAGADO;
+    };
+    if campo(status, "modo") == "max" {
+        return VERDE_NEON;
+    }
+    if matches!(campo(status, "luz"), "-" | "apagada") {
+        return APAGADO;
+    }
+    let brilho: u32 = campo(status, "brilho").parse().unwrap_or(0);
+    let parte = u8::try_from(brilho.saturating_mul(255) / 100).unwrap_or(u8::MAX);
+    misturar(APAGADO, ROXO, parte)
+}
+
+fn pintar(olhos: Cor) -> Vec<u8> {
+    let (pontos, _) = ICONE.as_chunks::<4>();
+    pontos
+        .iter()
+        .flat_map(|[alfa, claro, ..]| {
+            let [r, g, b] = misturar(olhos, CABECA, *claro);
+            [*alfa, r, g, b]
+        })
+        .collect()
 }
 
 fn resumo(status: Option<&str>) -> Vec<String> {
@@ -136,7 +183,7 @@ impl Tray for Bandeja {
         vec![Icon {
             width: LADO,
             height: LADO,
-            data: ICONE.to_vec(),
+            data: pintar(cor_dos_olhos(self.status.as_deref())),
         }]
     }
 
@@ -275,6 +322,18 @@ mod tests {
     fn resumo_mostra_a_protecao_e_o_servico_desligado() {
         assert_eq!(resumo(Some(STATUS)).len(), 4);
         assert_eq!(resumo(None), ["Serviço desligado"]);
+    }
+
+    #[test]
+    fn olhos_seguem_o_modo_e_o_brilho() {
+        assert_eq!(cor_dos_olhos(None), APAGADO);
+        let cor = |status| cor_dos_olhos(Some(status));
+        assert_eq!(cor("modo=auto luz=apagada brilho=100"), APAGADO);
+        assert_eq!(cor("modo=auto luz=espectro brilho=0"), APAGADO);
+        assert_eq!(cor("modo=auto luz=espectro brilho=100"), ROXO);
+        assert_eq!(cor("modo=max luz=apagada brilho=0"), VERDE_NEON);
+        let [meio, ..] = cor("modo=auto luz=espectro brilho=50");
+        assert!((70..=90).contains(&meio), "{meio}");
     }
 
     #[test]

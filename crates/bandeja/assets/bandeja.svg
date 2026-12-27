@@ -1,7 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <g fill="none" stroke="#F1F3F5" stroke-width="8" stroke-linecap="round">
-    <path d="M12 54 A27 27 0 1 1 52 54"/>
-    <path d="M32 37 L44 23"/>
-  </g>
-  <circle cx="32" cy="37" r="7.5" fill="#F1F3F5"/>
+  <path id="cabeca" fill="#FFFFFF" d="M32 2 C14 2 5 14 5 28 C5 43 20 57 32 62 C44 57 59 43 59 28 C59 14 50 2 32 2 Z"/>
+  <path id="olho-esquerdo" fill="#000000" d="M10 27 C21 25 29 34 29 46 C17 47 9 38 10 27 Z"/>
+  <path id="olho-direito" fill="#000000" d="M54 27 C43 25 35 34 35 46 C47 47 55 38 54 27 Z"/>
 </svg>
