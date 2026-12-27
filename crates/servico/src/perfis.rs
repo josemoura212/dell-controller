@@ -3,6 +3,7 @@ use std::fmt::{self, Write};
 use anyhow::{Context, Result, bail};
 
 use crate::comando::{Bateria, Estado, Luz, Modo, Velocidade, ler_brilho, ou_traco};
+use crate::curva::Curva;
 
 const MAX_PERFIS: usize = 10;
 const MAX_NOME: usize = 20;
@@ -48,17 +49,19 @@ pub(crate) struct Perfil {
     pub(crate) brilho: Option<u8>,
     pub(crate) velocidade: Velocidade,
     pub(crate) bateria: Bateria,
+    pub(crate) curva: Curva,
 }
 
 impl Perfil {
     fn gravar(self) -> String {
         format!(
-            "modo={} luz={} brilho={} velocidade={} bateria={}",
+            "modo={} luz={} brilho={} velocidade={} bateria={} curva={}",
             self.modo.nome(),
             ou_traco(self.luz),
             ou_traco(self.brilho),
             self.velocidade,
-            self.bateria.nome()
+            self.bateria.nome(),
+            self.curva
         )
     }
 
@@ -79,6 +82,11 @@ impl Perfil {
             brilho: brilho.map(ler_brilho).transpose()?,
             velocidade: Velocidade::ler(campo("velocidade")?)?,
             bateria: Bateria::ler(campo("bateria")?)?,
+            curva: campo("curva")
+                .ok()
+                .map(Curva::ler_gravada)
+                .transpose()?
+                .unwrap_or_default(),
         })
     }
 }
@@ -383,10 +391,57 @@ mod tests {
         let todos = guardar(&todos, "max", estado_com(&["modo max"]));
         let texto = todos.gravar();
         assert_eq!(texto.lines().count(), 3);
-        assert!(texto.contains("vazio modo=auto luz=- brilho=- velocidade=media bateria=meio\n"));
+        assert!(texto.contains(
+            "vazio modo=auto luz=- brilho=- velocidade=media bateria=meio curva=padrao\n"
+        ));
         let (lidos, avisos) = Perfis::ler(&texto);
         assert_eq!(lidos, todos);
         assert_eq!(avisos, Vec::<String>::new());
+    }
+
+    #[test]
+    fn perfil_guarda_a_curva_e_sem_curva_vale_a_padrao() {
+        let silenciosa = estado_com(&["modo max", "curva silenciosa"]);
+        let livre = estado_com(&["curva 50:0 65:40 75:110 82:200 86:255"]);
+        let todos = guardar(&Perfis::default(), "quieto", silenciosa);
+        let todos = guardar(&todos, "livre", livre);
+        let texto = todos.gravar();
+        assert!(texto.contains(" curva=silenciosa\n"), "{texto}");
+        assert!(
+            texto.contains(" curva=50:0,65:40,75:110,82:200,86:255\n"),
+            "{texto}"
+        );
+        let (lidos, avisos) = Perfis::ler(&texto);
+        assert_eq!(lidos, todos);
+        assert_eq!(avisos, Vec::<String>::new());
+        assert_eq!(
+            lidos.obter(nome_de("quieto")).unwrap().curva,
+            Curva::silenciosa()
+        );
+
+        let antigo = "velho modo=max luz=- brilho=- velocidade=media bateria=meio\n";
+        let (lidos, avisos) = Perfis::ler(antigo);
+        assert_eq!(avisos, Vec::<String>::new());
+        assert_eq!(
+            lidos.obter(nome_de("velho")).unwrap().curva,
+            Curva::padrao()
+        );
+        assert_eq!(
+            lidos.obter(nome_de("velho")).unwrap(),
+            estado_com(&["modo max"]).perfil()
+        );
+    }
+
+    #[test]
+    fn perfil_com_curva_estragada_e_ignorado() {
+        let texto = "bom modo=auto luz=- brilho=- velocidade=media bateria=meio curva=silenciosa\n\
+                     ruim modo=auto luz=- brilho=- velocidade=media bateria=meio curva=50:0,86:254\n\
+                     piso modo=auto luz=- brilho=- velocidade=media bateria=meio curva=30:0,74:0,86:255\n\
+                     vazia modo=auto luz=- brilho=- velocidade=media bateria=meio curva=\n";
+        let (lidos, avisos) = Perfis::ler(texto);
+        assert_eq!(lidos.lista(), "bom");
+        assert_eq!(avisos.len(), 3);
+        assert!(avisos.first().unwrap().contains("linha 2"), "{avisos:?}");
     }
 
     #[test]
@@ -453,5 +508,24 @@ mod tests {
             todos.campos_do_status(diferente),
             format!("perfil=- perfis={lista}")
         );
+    }
+
+    #[test]
+    fn status_do_perfil_compara_a_curva() {
+        let padrao = estado_com(&["modo max"]);
+        let todos = guardar(&Perfis::default(), "jogo", padrao);
+        let silenciosa = aplicar(padrao, "curva silenciosa");
+        assert_eq!(todos.campos_do_status(silenciosa), "perfil=- perfis=jogo");
+        let todos = guardar(&todos, "quieto", silenciosa);
+        assert_eq!(
+            todos.campos_do_status(silenciosa),
+            "perfil=quieto perfis=jogo,quieto"
+        );
+        assert_eq!(
+            todos.campos_do_status(padrao),
+            "perfil=jogo perfis=jogo,quieto"
+        );
+        let usado = padrao.com_perfil(todos.obter(nome_de("quieto")).unwrap());
+        assert_eq!(usado.curva, Curva::silenciosa());
     }
 }

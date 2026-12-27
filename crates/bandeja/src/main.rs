@@ -40,6 +40,7 @@ const MODOS: [(&str, &str); 3] = [
     ("Automático", "auto"),
     ("G-Mode", "max"),
 ];
+const CURVAS: [(&str, &str); 2] = [("Padrão", "padrao"), ("Silenciosa", "silenciosa")];
 const LUZES: [(&str, &str); 10] = [
     ("Branca", "fixa FFFFFF"),
     ("Vermelha", "fixa FF0000"),
@@ -301,6 +302,7 @@ impl Tray for Bandeja {
         itens.extend([
             MenuItem::Separator,
             self.opcoes("modo", &MODOS),
+            submenu("Curva da ventoinha", self.opcoes("curva", &CURVAS)),
             MenuItem::Separator,
             submenu("Luz do teclado", self.opcoes("luz", &LUZES)),
             submenu("Velocidade dos efeitos", self.velocidades()),
