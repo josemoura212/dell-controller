@@ -47,8 +47,13 @@ dell luz zonas FF0000 00FF00 0000FF FFFFFF
 dell luz respirar 0000FF
 dell luz espectro                             # ou arcoiris, apagada
 dell velocidade lenta                         # ou media, rapida
+dell velocidade 1800                          # livre, de 300 a 6000 ms por passo
+dell velocidade salvar                        # guarda a atual na lista (até 5, só livres)
+dell velocidade esquecer 1800                 # tira da lista
 dell brilho 50
 ```
+
+As velocidades salvas aparecem depois das três prontas no menu da bandeja e sobrevivem a reinício. Salvar e esquecer só existem pelo comando e pela tela.
 
 O registro do serviço fica em `journalctl -u dell-controller`.
 

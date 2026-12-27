@@ -87,7 +87,10 @@ impl Servico {
         // Trava própria: o disco não pode segurar a trava que o laço térmico usa.
         let ordem = travar(&self.ordem_de_gravacao);
         let anterior = *travar(&self.estado);
-        let novo = anterior.com(comando);
+        let novo = match anterior.com(comando) {
+            Ok(novo) => novo,
+            Err(erro) => return format!("erro: {erro:#}"),
+        };
         *travar(&self.estado) = novo;
         self.enviar_luz(novo);
         let gravado = salvar(novo);

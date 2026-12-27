@@ -38,7 +38,7 @@ const VERDE_NEON: Cor = [0x39, 0xFF, 0x14];
 const MODOS: [(&str, &str); 3] = [
     ("Silêncio", "silencio"),
     ("Automático", "auto"),
-    ("Máximo", "max"),
+    ("G-Mode", "max"),
 ];
 const LUZES: [(&str, &str); 10] = [
     ("Branca", "fixa FFFFFF"),
@@ -143,34 +143,81 @@ impl Bandeja {
         let _ = self.comandos.send(comando);
     }
 
-    fn opcoes(
+    fn campo_do_status(&self, nome: &str) -> &str {
+        self.status.as_deref().map_or("-", |s| campo(s, nome))
+    }
+
+    fn radio(
         &self,
         nome: &'static str,
-        opcoes: &'static [(&'static str, &'static str)],
+        selected: usize,
+        opcoes: Vec<(String, String)>,
     ) -> MenuItem<Self> {
-        let atual = self.status.as_deref().map_or("-", |s| campo(s, nome));
-        let selected = opcoes
-            .iter()
-            .position(|(_, valor)| valor.replace(' ', ":") == atual)
-            .unwrap_or(usize::MAX);
+        let enabled = self.status.is_some();
+        let (textos, valores): (Vec<String>, Vec<String>) = opcoes.into_iter().unzip();
         RadioGroup {
             selected,
             select: Box::new(move |bandeja: &mut Self, indice| {
-                if let Some((_, valor)) = opcoes.get(indice) {
+                if let Some(valor) = valores.get(indice) {
                     bandeja.enviar(Some(format!("{nome} {valor}")));
                 }
             }),
-            options: opcoes
-                .iter()
-                .map(|(texto, _)| RadioItem {
-                    label: (*texto).to_owned(),
-                    enabled: self.status.is_some(),
+            options: textos
+                .into_iter()
+                .map(|label| RadioItem {
+                    label,
+                    enabled,
                     ..Default::default()
                 })
                 .collect(),
         }
         .into()
     }
+
+    fn opcoes(
+        &self,
+        nome: &'static str,
+        opcoes: &'static [(&'static str, &'static str)],
+    ) -> MenuItem<Self> {
+        let atual = self.campo_do_status(nome);
+        let selected = opcoes
+            .iter()
+            .position(|(_, valor)| valor.replace(' ', ":") == atual)
+            .unwrap_or(usize::MAX);
+        self.radio(nome, selected, em_texto(opcoes))
+    }
+
+    fn velocidades(&self) -> MenuItem<Self> {
+        let mut opcoes = em_texto(&VELOCIDADES);
+        let livres = salvas(self.campo_do_status("velocidades"));
+        opcoes.extend(livres.into_iter().map(|ms| (rotulo_ms(ms), ms.to_string())));
+        let atual = self.campo_do_status("velocidade");
+        let selected = opcoes
+            .iter()
+            .position(|(_, valor)| valor == atual)
+            .unwrap_or(usize::MAX);
+        self.radio("velocidade", selected, opcoes)
+    }
+}
+
+fn em_texto(opcoes: &[(&str, &str)]) -> Vec<(String, String)> {
+    opcoes
+        .iter()
+        .map(|(texto, valor)| ((*texto).to_owned(), (*valor).to_owned()))
+        .collect()
+}
+
+fn salvas(texto: &str) -> Vec<u16> {
+    texto.split(',').filter_map(|ms| ms.parse().ok()).collect()
+}
+
+fn rotulo_ms(ms: u16) -> String {
+    let (segundos, resto) = (ms / 1000, ms % 1000);
+    if resto == 0 {
+        return format!("{segundos} s");
+    }
+    let fracao = format!("{resto:03}");
+    format!("{segundos},{} s", fracao.trim_end_matches('0'))
 }
 
 fn submenu(texto: &str, item: MenuItem<Bandeja>) -> MenuItem<Bandeja> {
@@ -229,10 +276,7 @@ impl Tray for Bandeja {
             self.opcoes("modo", &MODOS),
             MenuItem::Separator,
             submenu("Luz do teclado", self.opcoes("luz", &LUZES)),
-            submenu(
-                "Velocidade dos efeitos",
-                self.opcoes("velocidade", &VELOCIDADES),
-            ),
+            submenu("Velocidade dos efeitos", self.velocidades()),
             submenu("Brilho", self.opcoes("brilho", &BRILHOS)),
             MenuItem::Separator,
             StandardItem {
@@ -368,6 +412,23 @@ mod tests {
         assert_eq!(cor("modo=max luz=apagada brilho=0"), VERDE_NEON);
         let [meio, ..] = cor("modo=auto luz=espectro brilho=50");
         assert!((70..=90).contains(&meio), "{meio}");
+    }
+
+    #[test]
+    fn rotulo_da_velocidade_salva_em_segundos() {
+        assert_eq!(rotulo_ms(1800), "1,8 s");
+        assert_eq!(rotulo_ms(2500), "2,5 s");
+        assert_eq!(rotulo_ms(300), "0,3 s");
+        assert_eq!(rotulo_ms(1850), "1,85 s");
+        assert_eq!(rotulo_ms(1005), "1,005 s");
+        assert_eq!(rotulo_ms(6000), "6 s");
+    }
+
+    #[test]
+    fn le_a_lista_de_velocidades_salvas() {
+        assert_eq!(salvas("1800,2500"), [1800, 2500]);
+        assert_eq!(salvas("1800"), [1800]);
+        assert_eq!(salvas("-"), [0_u16; 0]);
     }
 
     #[test]

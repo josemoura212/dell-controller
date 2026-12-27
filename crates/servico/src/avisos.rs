@@ -34,7 +34,7 @@ fn texto_do_aviso(antes: &Visto, agora: &Visto) -> Option<String> {
     if antes.modo != agora.modo {
         let modo = match agora.modo.as_str() {
             "auto" => "Automático",
-            "max" => "Máximo",
+            "max" => "G-Mode",
             "silencio" => "Silêncio",
             outro => outro,
         };
@@ -109,7 +109,7 @@ mod tests {
         assert_eq!(texto_do_aviso(&antes, &igual), None);
         assert_eq!(
             texto_do_aviso(&antes, &outro).unwrap(),
-            "Modo: Máximo · Luz: apagada"
+            "Modo: G-Mode · Luz: apagada"
         );
     }
 }
