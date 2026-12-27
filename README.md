@@ -7,6 +7,7 @@ Substitui o `awccd`, o `thermald` e o `nvidia-powerd` por um serviço só. Foi t
 ## O que faz
 
 - Ajusta as ventoinhas pela temperatura e o limite do processador entre 30 e 55 W, ou até 70 W no G-Mode.
+- Define a resposta do processador em cada modo: rápida no G-Mode, equilibrada no Auto e econômica no Silêncio. Esse ajuste vale por cima do perfil de energia escolhido no sistema.
 - Limita os picos do processador pelo calor: o limite contínuo mais 1 W para cada grau abaixo de 90 °C.
 - A partir de 95 °C no processador ou na placa, põe as ventoinhas no máximo e reduz os watts do processador; em 98 °C, vai direto a 30 W. Só sai do corte depois de 10 segundos seguidos em 85 °C ou menos.
 - Freia a placa em degraus de 150 MHz por segundo quando ela chega a 87 °C ou o processador chega a 98 °C. Com 98 °C na própria placa, vai direto a 900 MHz. A frequência volta aos poucos, com a placa em 85 °C ou menos.
