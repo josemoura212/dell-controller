@@ -51,9 +51,28 @@ dell velocidade 1800                          # livre, de 300 a 6000 ms por pass
 dell velocidade salvar                        # guarda a atual na lista (até 5, só livres)
 dell velocidade esquecer 1800                 # tira da lista
 dell brilho 50
+dell luz suspender                            # apaga o teclado sem mudar a luz escolhida
+dell luz retomar                              # volta ao efeito, brilho e velocidade de antes
+dell bateria meio                             # brilho fora da tomada: igual, meio (padrão) ou apagada
 ```
 
 As velocidades salvas aparecem depois das três prontas no menu da bandeja e sobrevivem a reinício. Salvar e esquecer só existem pelo comando e pela tela.
+
+`suspender` só baixa o brilho do teclado a 0, sem regravar o efeito, e `retomar` devolve o brilho escolhido. A suspensão não é gravada: um reinício do serviço volta com a luz escolhida. Suspender duas vezes ou retomar sem suspender não muda nada. Mudar a luz, o brilho ou a velocidade, ou apertar a tecla da luz, também retoma. Sem nenhuma luz escolhida, o serviço não mexe no teclado.
+
+`bateria` vale só fora da tomada e é gravado: `igual` usa as mesmas cores da tomada, `meio` (padrão) reduz as cores fixas, em zonas e de respirar à metade, e `apagada` apaga o teclado. Espectro e arco-íris sempre mantiveram as cores da tomada na bateria, então para eles `igual` e `meio` não mudam nada.
+
+### Apagar a luz ao ficar parado
+
+No `~/.config/hypr/hypridle.conf`, junto dos outros `listener`:
+
+```
+listener {
+    timeout = 120
+    on-timeout = dell luz suspender
+    on-resume = dell luz retomar
+}
+```
 
 O registro do serviço fica em `journalctl -u dell-controller`.
 
