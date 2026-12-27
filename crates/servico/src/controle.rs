@@ -9,6 +9,10 @@ const DESCIDA_POR_VOLTA: u8 = 6;
 pub(crate) const WATTS_INICIAIS: u32 = 45;
 const WATTS_MINIMOS: u32 = 30;
 const WATTS_MAXIMOS: u32 = 55;
+const WATTS_MAXIMOS_G_MODE: u32 = 70;
+/// Limite curto que o firmware usa neste notebook.
+pub(crate) const PICO_DE_FABRICA: u32 = 191;
+const CPU_SEM_FOLGA: u32 = 90;
 const VOLTAS_SEM_TEMPERATURA: u8 = 3;
 const CORTE_LIGA: u32 = 95;
 const CORTE_TOTAL: u32 = 98;
@@ -25,13 +29,18 @@ fn passo_boost(anterior: u8, alvo: u8) -> u8 {
     alvo.max(anterior.saturating_sub(DESCIDA_POR_VOLTA))
 }
 
-fn passo_watts(watts: u32, cpu: u32) -> u32 {
+/// O pico dura segundos e esquenta antes de o limite contínuo reagir: só há folga com o processador frio.
+const fn folga_do_pico(cpu: u32) -> u32 {
+    CPU_SEM_FOLGA.saturating_sub(cpu)
+}
+
+fn passo_watts(watts: u32, cpu: u32, teto: u32) -> u32 {
     let novo = match cpu {
         91.. => watts.saturating_sub(2),
         0..=84 => watts.saturating_add(1),
         _ => watts,
     };
-    novo.clamp(WATTS_MINIMOS, WATTS_MAXIMOS)
+    novo.clamp(WATTS_MINIMOS, teto)
 }
 
 /// Temperaturas em °C.
@@ -141,6 +150,7 @@ pub(crate) struct Alvo {
     pub(crate) perfil: &'static str,
     pub(crate) boost: Option<u8>,
     pub(crate) watts: u32,
+    pub(crate) pico: u32,
     pub(crate) teto_gpu: u32,
     pub(crate) corte: bool,
 }
@@ -149,6 +159,7 @@ pub(crate) struct Alvo {
 pub(crate) struct Termico {
     boost: u8,
     watts: u32,
+    folga: u32,
     falhas: u8,
     modo_anterior: Option<Modo>,
     zerar_boost: bool,
@@ -160,6 +171,7 @@ impl Default for Termico {
         Self {
             boost: 0,
             watts: WATTS_INICIAIS,
+            folga: 0,
             falhas: 0,
             modo_anterior: None,
             zerar_boost: false,
@@ -185,6 +197,9 @@ impl Termico {
             self.falhas.saturating_add(1)
         };
         (self.protecao, self.watts) = proteger(self.protecao, self.watts, temperaturas);
+        self.folga = temperaturas
+            .filter(|_| !self.protecao.ligada)
+            .map_or(0, |t| folga_do_pico(t.cpu));
         if self.falhas >= VOLTAS_SEM_TEMPERATURA {
             return self.ventoinha_no_maximo(WATTS_MINIMOS);
         }
@@ -202,12 +217,12 @@ impl Termico {
                 let boost = self.zerar_boost.then_some(0);
                 self.alvo(PERFIL_SILENCIO, boost, WATTS_MINIMOS)
             }
-            Modo::Max => self.manual(u8::MAX, temperaturas),
+            Modo::Max => self.manual(u8::MAX, WATTS_MAXIMOS_G_MODE, temperaturas),
             Modo::Auto => {
                 let boost = temperaturas.map_or(self.boost, |t| {
                     passo_boost(self.boost, curva.boost(t.maior()))
                 });
-                self.manual(boost, temperaturas)
+                self.manual(boost, WATTS_MAXIMOS, temperaturas)
             }
         }
     }
@@ -220,15 +235,16 @@ impl Termico {
             perfil,
             boost,
             watts,
+            pico: watts.saturating_add(self.folga),
             teto_gpu,
             corte: ligada,
         }
     }
 
-    fn manual(&mut self, boost: u8, temperaturas: Option<Temperaturas>) -> Alvo {
+    fn manual(&mut self, boost: u8, teto: u32, temperaturas: Option<Temperaturas>) -> Alvo {
         self.boost = boost;
         if let Some(t) = temperaturas {
-            self.watts = passo_watts(self.watts, t.cpu);
+            self.watts = passo_watts(self.watts, t.cpu, teto);
         }
         self.alvo(PERFIL_MANUAL, Some(boost), self.watts)
     }
@@ -298,13 +314,53 @@ mod tests {
 
     #[test]
     fn ajusta_watts_por_faixa_e_respeita_limites() {
-        assert_eq!(passo_watts(45, 91), 43);
-        assert_eq!(passo_watts(45, 94), 43);
-        assert_eq!(passo_watts(45, 85), 45);
-        assert_eq!(passo_watts(45, 90), 45);
-        assert_eq!(passo_watts(45, 84), 46);
-        assert_eq!(passo_watts(55, 40), 55);
-        assert_eq!(passo_watts(31, 99), 30);
+        assert_eq!(passo_watts(45, 91, 55), 43);
+        assert_eq!(passo_watts(45, 94, 55), 43);
+        assert_eq!(passo_watts(45, 85, 55), 45);
+        assert_eq!(passo_watts(45, 90, 55), 45);
+        assert_eq!(passo_watts(45, 84, 55), 46);
+        assert_eq!(passo_watts(55, 40, 55), 55);
+        assert_eq!(passo_watts(31, 99, 55), 30);
+        assert_eq!(passo_watts(70, 60, 55), 55);
+    }
+
+    #[test]
+    fn so_o_g_mode_passa_de_55_watts() {
+        let depois = |modo| {
+            let mut termico = Termico::default();
+            for _ in 0..60 {
+                termico.passo(modo, Curva::padrao(), Some(temperaturas(70)));
+            }
+            termico
+                .passo(modo, Curva::padrao(), Some(temperaturas(70)))
+                .watts
+        };
+        assert_eq!(depois(Modo::Max), 70);
+        assert_eq!(depois(Modo::Auto), 55);
+        assert_eq!(depois(Modo::Silencio), 30);
+    }
+
+    #[test]
+    fn pico_encolhe_com_o_calor_e_some_no_corte() {
+        let folga = |cpu| {
+            let alvo =
+                Termico::default().passo(Modo::Max, Curva::padrao(), Some(so_processador(cpu)));
+            alvo.pico.checked_sub(alvo.watts)
+        };
+        assert_eq!(folga(60), Some(30));
+        assert_eq!(folga(76), Some(14));
+        assert_eq!(folga(90), Some(0));
+        assert_eq!(folga(95), Some(0));
+        let mut termico = Termico::default();
+        termico.passo(Modo::Max, Curva::padrao(), Some(so_processador(95)));
+        let esfriando = termico.passo(Modo::Max, Curva::padrao(), Some(so_processador(60)));
+        assert_eq!((esfriando.corte, esfriando.pico), (true, esfriando.watts));
+    }
+
+    #[test]
+    fn sem_temperatura_nao_ha_folga_de_pico() {
+        let alvo = Termico::default().passo(Modo::Max, Curva::padrao(), None);
+        assert_eq!(alvo.pico, alvo.watts);
     }
 
     #[test]
