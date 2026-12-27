@@ -1,250 +1,205 @@
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    Div, FontWeight, ParentElement as _, Rgba, SharedString, Styled as _, div, px, relative,
-};
+use gpui_kit::{Div, FontWeight, ParentElement as _, Styled as _, div, px};
 
-use super::{cartao, ou_traco, titulo};
+use super::arco::arco;
+use super::disposicao::Estilo;
+use super::heroi;
 use crate::app::Painel;
 use crate::status::Faixa;
-use crate::theme::{self, Destaque};
+use crate::theme;
 
-const PISO_C: u16 = 30;
-const TETO_C: u16 = 100;
-const MARCA_QUENTE_C: u16 = 85;
-const MARCA_CRITICA_C: u16 = 93;
 const PLACA_LIMITADA_W: u16 = 30;
 
 struct Leitura {
+    id: &'static str,
     nome: &'static str,
+    sigla: &'static str,
     graus: Option<u16>,
-    detalhes: [String; 3],
+    rpm: Option<u32>,
+    mhz: Option<u32>,
+    rotulo_watts: &'static str,
+    watts: Option<u32>,
     limitada: Option<String>,
+    em_corte: bool,
 }
 
-fn posicao(graus: u16) -> f32 {
-    let acima = graus.clamp(PISO_C, TETO_C).saturating_sub(PISO_C);
-    f32::from(acima) / f32::from(TETO_C.saturating_sub(PISO_C))
+pub(super) fn marcado_em_corte(corte: Option<bool>, graus: Option<u16>) -> bool {
+    corte == Some(true) && graus.is_some_and(|g| Faixa::de(g) == Faixa::Critica)
 }
 
-fn barra(fracao: f32, cor: Rgba, marcas: &[(u16, Rgba)]) -> Div {
+fn selo(texto: String, cor: gpui_kit::Rgba, tamanho: f32) -> Div {
     div()
-        .relative()
-        .h(px(8.))
-        .w_full()
-        .rounded(px(4.))
-        .bg(theme::elevado())
-        .child(div().h_full().w(relative(fracao)).rounded(px(4.)).bg(cor))
-        .children(marcas.iter().map(|&(graus, cor)| {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(relative(posicao(graus)))
-                .w(px(2.))
-                .bg(cor)
-        }))
-}
-
-fn marca_da_escala(graus: u16, cor: Rgba, texto: &'static str) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left(relative(posicao(graus)))
-        .ml(px(-10.))
-        .w(px(20.))
-        .text_center()
-        .text_color(cor)
-        .child(texto)
-}
-
-fn escala(mono: &SharedString) -> Div {
-    div()
-        .relative()
-        .h(px(14.))
-        .w_full()
-        .font_family(mono.clone())
-        .text_size(px(10.))
-        .text_color(theme::texto_apagado())
-}
-
-fn etiqueta(texto: String, cor: Rgba) -> Div {
-    div()
-        .px(px(6.))
-        .rounded(px(4.))
+        .px(px(7.))
+        .py(px(1.))
+        .rounded(px(5.))
         .border_1()
         .border_color(cor)
-        .text_color(cor)
-        .text_size(px(11.))
-        .child(texto)
-}
-
-fn separador() -> Div {
-    div().text_color(theme::borda_forte()).child("·")
-}
-
-fn nome(texto: &'static str) -> Div {
-    div()
-        .text_size(px(12.))
+        .text_size(px(tamanho))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::texto_secundario())
+        .text_color(cor)
         .child(texto)
 }
 
-fn peca(leitura: Leitura, mono: &SharedString, destaque: Destaque) -> Div {
-    let faixa = leitura.graus.map_or(Faixa::Normal, Faixa::de);
-    let (cor_texto, cor_barra, alarme) = match faixa {
-        Faixa::Normal => (theme::texto(), destaque.cor, None),
-        Faixa::Quente => (theme::aviso(), theme::aviso(), Some("QUENTE")),
-        Faixa::Critica => (theme::critico(), theme::critico(), Some("CRÍTICO")),
-    };
-    let [frequencia, potencia, rotacao] = leitura.detalhes;
-    cartao()
-        .relative()
-        .gap(px(9.))
-        .px(px(14.))
-        .py(px(13.))
-        .when(faixa == Faixa::Quente, |el| el.bg(theme::aviso_fundo()))
-        .when(faixa == Faixa::Critica, |el| {
-            el.bg(theme::critico_fundo()).child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .w(px(3.))
-                    .bg(theme::critico()),
-            )
-        })
+fn cabecalho(leitura: &Leitura, e: &Estilo) -> Div {
+    let p = &e.paleta;
+    h_flex()
+        .gap(px(10.))
         .child(
-            h_flex()
-                .gap_2()
-                .child(nome(leitura.nome))
-                .children(alarme.map(|t| etiqueta(t.to_owned(), cor_texto)))
-                .children(leitura.limitada.map(|t| etiqueta(t, theme::aviso())))
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .font_family(mono.clone())
-                        .text_size(px(24.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(cor_texto)
-                        .child(format!("{} °C", ou_traco(leitura.graus))),
-                ),
-        )
-        .child(
-            v_flex()
-                .gap(px(4.))
-                .child(barra(
-                    leitura.graus.map_or(0., posicao),
-                    cor_barra,
-                    &[
-                        (MARCA_QUENTE_C, theme::aviso()),
-                        (MARCA_CRITICA_C, theme::critico()),
-                    ],
-                ))
-                .child(
-                    escala(mono)
-                        .child(marca_da_escala(MARCA_QUENTE_C, theme::aviso(), "85"))
-                        .child(marca_da_escala(MARCA_CRITICA_C, theme::critico(), "93")),
-                ),
-        )
-        .child(
-            h_flex()
-                .gap(px(6.))
-                .font_family(mono.clone())
-                .text_size(px(12.))
-                .text_color(theme::texto_secundario())
-                .child(frequencia)
-                .child(separador())
-                .child(potencia)
-                .child(separador())
-                .child(rotacao),
-        )
-}
-
-fn boost(valor: Option<u8>, mono: &SharedString, destaque: Destaque) -> Div {
-    let (porcento, bruto) = valor.map_or_else(
-        || ("--".to_owned(), String::new()),
-        |b| {
-            let porcento = u16::from(b).saturating_mul(100).saturating_add(127) / 255;
-            (format!("{porcento}%"), format!("({b} / 255)"))
-        },
-    );
-    let fracao = valor.map_or(0., |b| f32::from(b) / 255.);
-    cartao()
-        .gap(px(9.))
-        .px(px(14.))
-        .py(px(13.))
-        .child(
-            h_flex().justify_between().child(nome("BOOST EC")).child(
-                h_flex()
-                    .gap(px(6.))
-                    .font_family(mono.clone())
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(porcento),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::texto_apagado())
-                            .child(bruto),
-                    ),
-            ),
-        )
-        .child(
-            v_flex()
-                .gap(px(4.))
-                .child(barra(fracao, destaque.cor, &[]))
-                .child(
-                    escala(mono)
-                        .child(div().absolute().top_0().left_0().child("0"))
-                        .child(div().absolute().top_0().right_0().child("255")),
-                ),
+            div()
+                .text_size(px(e.medidas.titulo_cartao))
+                .font_weight(FontWeight::BOLD)
+                .child(leitura.nome),
         )
         .child(
             div()
-                .text_size(px(12.))
-                .text_color(theme::texto_secundario())
-                .child("Reforço térmico do controlador"),
+                .text_size(px(e.medidas.meta))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.texto_modo)
+                .child(leitura.sigla),
+        )
+        .children(
+            leitura
+                .limitada
+                .clone()
+                .map(|texto| selo(texto, theme::alerta_texto(), e.medidas.meta)),
         )
 }
 
-pub(super) fn painel(painel: &Painel, mono: &SharedString) -> Div {
+fn medida(
+    rotulo: &'static str,
+    valor: Option<u32>,
+    unidade: &'static str,
+    primeira: bool,
+    e: &Estilo,
+) -> Div {
+    let (p, m) = (&e.paleta, &e.medidas);
+    let bloco = div()
+        .w(px(m.valor * 2.2))
+        .h(px(m.valor * 0.9))
+        .rounded(px(6.))
+        .bg(p.trilha)
+        .opacity(e.pulso);
+    let sem_dado = div()
+        .text_size(px(m.meta))
+        .text_color(p.apagado)
+        .child("Sem dado");
+    let com_dado = |numero: u32| {
+        h_flex()
+            .items_end()
+            .gap(px(4.))
+            .child(
+                div()
+                    .text_size(px(m.valor))
+                    .line_height(px(m.valor * 1.2))
+                    .font_weight(FontWeight::BOLD)
+                    .child(numero.to_string()),
+            )
+            .child(
+                div()
+                    .pb(px(m.valor * 0.12))
+                    .text_size(px(m.meta))
+                    .line_height(px(m.meta * 1.2))
+                    .text_color(p.secundario)
+                    .child(unidade),
+            )
+    };
+    let conteudo = if e.carregando {
+        bloco
+    } else {
+        valor.map_or(sem_dado, com_dado)
+    };
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(2.))
+        .when(!primeira, |el| el.border_l_1().border_color(p.borda_forte))
+        .child(
+            div()
+                .text_size(px(m.meta))
+                .text_color(p.secundario)
+                .child(rotulo),
+        )
+        .child(conteudo)
+}
+
+fn cartao(leitura: &Leitura, conectado: bool, e: &Estilo) -> Div {
+    let p = &e.paleta;
+    heroi(e)
+        .when(leitura.em_corte, |el| el.border_color(theme::critico()))
+        .gap(px(e.medidas.vao))
+        .justify_between()
+        .child(cabecalho(leitura, e))
+        .child(h_flex().justify_center().child(arco(
+            leitura.id,
+            leitura.nome,
+            leitura.graus,
+            conectado,
+            e,
+        )))
+        .child(
+            h_flex()
+                .pt(px(e.medidas.vao))
+                .border_t_1()
+                .border_color(p.borda)
+                .child(medida("Ventoinha", leitura.rpm, "rpm", true, e))
+                .child(medida("Frequência", leitura.mhz, "MHz", false, e))
+                .child(medida(leitura.rotulo_watts, leitura.watts, "W", false, e)),
+        )
+}
+
+pub(super) fn cartoes(painel: &Painel, e: &Estilo) -> (Div, Div) {
     let status = &painel.status;
-    let destaque = painel.destaque();
+    let conectado = painel.conectado();
     let processador = Leitura {
-        nome: "CPU",
+        id: "arco-cpu",
+        nome: "Processador",
+        sigla: "CPU",
         graus: status.cpu_c,
-        detalhes: [
-            format!("{} MHz", ou_traco(status.cpu_mhz)),
-            format!("{} W", ou_traco(status.limite_w)),
-            format!("{} RPM", ou_traco(status.cpu_rpm)),
-        ],
+        rpm: status.cpu_rpm,
+        mhz: status.cpu_mhz,
+        rotulo_watts: "Limite",
+        watts: status.limite_w.map(u32::from),
         limitada: None,
+        em_corte: marcado_em_corte(status.corte, status.cpu_c),
     };
     let placa = Leitura {
-        nome: "GPU",
+        id: "arco-gpu",
+        nome: "Placa de vídeo",
+        sigla: "GPU",
         graus: status.gpu_c,
-        detalhes: [
-            format!("{} MHz", ou_traco(status.gpu_mhz)),
-            format!("{} W", ou_traco(status.gpu_w)),
-            format!("{} RPM", ou_traco(status.gpu_rpm)),
-        ],
+        rpm: status.gpu_rpm,
+        mhz: status.gpu_mhz,
+        rotulo_watts: "Potência",
+        watts: status.gpu_w,
         limitada: status
             .gpu_limite_w
             .filter(|&w| w <= PLACA_LIMITADA_W)
-            .map(|w| format!("LIMITADA A {w} W")),
+            .map(|w| format!("Limitada a {w} W")),
+        em_corte: marcado_em_corte(status.corte, status.gpu_c),
     };
-    v_flex()
-        .p(px(16.))
-        .gap(px(12.))
-        .child(titulo("TERMOMETRIA"))
-        .child(peca(processador, mono, destaque))
-        .child(peca(placa, mono, destaque))
-        .child(boost(status.boost, mono, destaque))
+    (
+        cartao(&processador, conectado, e),
+        cartao(&placa, conectado, e),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::marcado_em_corte;
+
+    #[test]
+    fn so_o_cartao_em_93_ou_mais_fica_critico_no_corte() {
+        assert!(marcado_em_corte(Some(true), Some(93)));
+        assert!(marcado_em_corte(Some(true), Some(95)));
+        assert!(!marcado_em_corte(Some(true), Some(92)));
+        assert!(!marcado_em_corte(Some(true), None));
+    }
+
+    #[test]
+    fn sem_corte_o_cartao_nao_fica_critico() {
+        assert!(!marcado_em_corte(Some(false), Some(99)));
+        assert!(!marcado_em_corte(None, Some(99)));
+    }
 }

@@ -1,182 +1,211 @@
-use gpui_kit::component::input::Input;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, FontWeight, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, div, px,
+    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _, Rgba, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 
-use super::{botao, cartao, pilula, titulo};
+use super::disposicao::Estilo;
+use super::grafico::{grafico, pontos_da_curva};
+use super::{divisor, painel_liso, pilula, titulo};
 use crate::app::Painel;
-use crate::perfil::{self, Gravacao, MAX_NOME, MAX_PERFIS};
-use crate::status::Curva;
-use crate::theme::{self, Destaque};
+use crate::status::{Curva, Modo};
 
-pub(super) fn curva(painel: &Painel, cx: &Context<Painel>) -> Option<Div> {
+const REFORCO_MAXIMO: u8 = u8::MAX;
+const REFORCO_DO_MEIO: u8 = 128;
+
+pub(super) fn ventoinhas(painel: &Painel, e: &Estilo, cx: &Context<Painel>) -> Div {
+    painel_liso(e)
+        .gap(px(e.medidas.vao))
+        .child(reforco(painel.status.boost, e))
+        .children(curva(painel, e, cx))
+}
+
+fn porcento(valor: u8) -> u16 {
+    u16::from(valor)
+        .saturating_mul(100)
+        .saturating_add(127)
+        .checked_div(u16::from(REFORCO_MAXIMO))
+        .unwrap_or_default()
+}
+
+fn leitura_do_reforco(valor: Option<u8>) -> (String, String) {
+    valor.map_or_else(
+        || ("--".to_owned(), String::new()),
+        |b| {
+            (
+                format!("{}%", porcento(b)),
+                format!("· {b} de {REFORCO_MAXIMO}"),
+            )
+        },
+    )
+}
+
+fn reforco(valor: Option<u8>, e: &Estilo) -> Stateful<Div> {
+    let (p, m) = (&e.paleta, &e.medidas);
+    let (texto, bruto) = leitura_do_reforco(valor);
+    let fracao = valor.map_or(0., |b| f32::from(b) / f32::from(REFORCO_MAXIMO));
+    let descricao = if bruto.is_empty() {
+        "Reforço das ventoinhas: sem leitura".to_owned()
+    } else {
+        format!("Reforço das ventoinhas: {texto} {bruto}")
+    };
+    let escala = |rotulo: String| div().text_size(px(11.)).text_color(p.apagado).child(rotulo);
+    div()
+        .id("reforco-das-ventoinhas")
+        .aria_label(descricao)
+        .child(
+            v_flex()
+                .gap(px(8.))
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .child(titulo("Reforço das ventoinhas", e))
+                        .child(
+                            h_flex()
+                                .gap(px(6.))
+                                .text_size(px(m.meta))
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.texto_modo)
+                                        .child(texto),
+                                )
+                                .child(div().text_color(p.secundario).child(bruto)),
+                        ),
+                )
+                .child(
+                    div()
+                        .h(px(m.barra))
+                        .w_full()
+                        .rounded_full()
+                        .bg(p.trilha)
+                        .child(div().h_full().w(relative(fracao)).rounded_full().bg(p.cor)),
+                )
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .child(escala("0".to_owned()))
+                        .child(escala(REFORCO_DO_MEIO.to_string()))
+                        .child(escala(REFORCO_MAXIMO.to_string())),
+                ),
+        )
+}
+
+fn cadeado(cor: Rgba) -> Div {
+    v_flex()
+        .items_center()
+        .flex_shrink_0()
+        .child(
+            div()
+                .w(px(6.))
+                .h(px(4.))
+                .rounded_t(px(3.))
+                .border_t_1()
+                .border_l_1()
+                .border_r_1()
+                .border_color(cor),
+        )
+        .child(div().w(px(10.)).h(px(7.)).rounded(px(2.)).bg(cor))
+}
+
+fn livre(e: &Estilo) -> Div {
+    let p = &e.paleta;
+    h_flex()
+        .h(px(e.medidas.pilula_h))
+        .px(px(12.))
+        .gap(px(7.))
+        .rounded(px(9.))
+        .border_1()
+        .border_dashed()
+        .border_color(p.cor)
+        .bg(p.controle)
+        .text_size(px(e.medidas.pilula_fs))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.texto_modo)
+        .child(cadeado(p.texto_modo))
+        .child("Livre · só leitura")
+}
+
+fn dica_do_modo(modo: Option<Modo>) -> Option<&'static str> {
+    modo.filter(|&m| m != Modo::Auto)
+        .map(|_| "Vale no modo Auto")
+}
+
+fn curva(painel: &Painel, e: &Estilo, cx: &Context<Painel>) -> Option<Div> {
     let atual = painel.status.curva?;
-    let destaque = painel.destaque();
     let habilitada = painel.conectado();
+    let status = &painel.status;
     let prontas = Curva::PRONTAS.into_iter().map(|curva| {
         pilula(
             format!("curva-{}", curva.rotulo()),
             curva.rotulo(),
             atual == curva,
             habilitada,
-            destaque,
+            e,
         )
         .when(habilitada, |el| {
             el.on_click(cx.listener(move |painel, _, _, cx| painel.escolher_curva(curva, cx)))
         })
     });
-    let livre = (atual == Curva::Livre)
-        .then(|| pilula("curva-livre", Curva::Livre.rotulo(), true, false, destaque));
+    let livre = (atual == Curva::Livre).then(|| livre(e));
+    let pontos = pontos_da_curva(atual, status.pontos_livres.as_deref());
+    let graus = status
+        .cpu_c
+        .max(status.gpu_c)
+        .filter(|_| status.modo == Some(Modo::Auto));
     Some(
-        cartao()
-            .gap(px(8.))
-            .px(px(12.))
-            .py(px(10.))
-            .child(titulo("CURVA DA VENTOINHA"))
+        v_flex()
+            .flex_1()
+            .gap(px(10.))
+            .child(divisor(e))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(titulo("Curva da ventoinha", e))
+                    .children(dica_do_modo(status.modo).map(|texto| {
+                        div()
+                            .text_size(px(e.medidas.meta))
+                            .text_color(e.paleta.apagado)
+                            .child(texto)
+                    })),
+            )
             .child(
                 h_flex()
                     .flex_wrap()
                     .gap(px(6.))
                     .children(prontas)
                     .children(livre),
-            ),
-    )
-}
-
-fn perfil_com_apagar(painel: &Painel, nome: &str, destaque: Destaque, cx: &Context<Painel>) -> Div {
-    let habilitado = painel.conectado();
-    let atual = painel.status.perfil.as_deref() == Some(nome);
-    let confirmando = painel.apagando_agora(nome);
-    let usar = nome.to_owned();
-    let apagar = nome.to_owned();
-    let rotulo = if confirmando { "Apagar?" } else { "×" };
-    h_flex()
-        .gap(px(3.))
-        .child(
-            pilula(
-                format!("perfil-{nome}"),
-                nome.to_owned(),
-                atual,
-                habilitado,
-                destaque,
             )
-            .when(habilitado, |el| {
-                el.on_click(cx.listener(move |painel, _, _, cx| painel.usar_perfil(&usar, cx)))
-            }),
-        )
-        .child(
-            botao(format!("apagar-perfil-{nome}"), habilitado, destaque)
-                .h(px(28.))
-                .rounded(px(6.))
-                .aria_label(format!("Apagar perfil {nome}"))
-                .when(confirmando, |el| {
-                    el.px(px(8.))
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .border_color(theme::critico())
-                        .bg(theme::critico_fundo())
-                        .text_color(theme::critico())
-                })
-                .when(!confirmando, |el| el.w(px(28.)).text_size(px(14.)))
-                .child(rotulo)
-                .when(habilitado, |el| {
-                    el.on_click(
-                        cx.listener(move |painel, _, _, cx| painel.apagar_perfil(&apagar, cx)),
-                    )
-                }),
-        )
-}
-
-fn dica(gravacao: Gravacao, nome_vazio: bool) -> Option<String> {
-    match gravacao {
-        Gravacao::NomeInvalido if !nome_vazio => {
-            Some(format!("Use a-z, 0-9, - e _ (até {MAX_NOME})"))
-        }
-        Gravacao::Cheio => Some(format!("Limite de {MAX_PERFIS} perfis: apague um antes")),
-        Gravacao::Nova | Gravacao::Substitui | Gravacao::NomeInvalido => None,
-    }
-}
-
-fn salvar(
-    painel: &Painel,
-    existentes: &[String],
-    mono: &SharedString,
-    cx: &Context<Painel>,
-) -> Div {
-    let destaque = painel.destaque();
-    let nome = painel.nome_do_perfil(cx);
-    let gravacao = perfil::gravacao(&nome, existentes);
-    let pode_gravar = matches!(gravacao, Gravacao::Nova | Gravacao::Substitui);
-    let habilitado = painel.conectado() && pode_gravar;
-    let rotulo = if gravacao == Gravacao::Substitui {
-        "Substituir"
-    } else {
-        "Salvar perfil"
-    };
-    let botao_salvar = botao("salvar-perfil", habilitado, destaque)
-        .h(px(28.))
-        .px(px(12.))
-        .flex_shrink_0()
-        .rounded(px(6.))
-        .text_size(px(12.))
-        .when(habilitado, |el| {
-            el.border_color(destaque.cor)
-                .bg(destaque.cor)
-                .text_color(destaque.sobre)
-                .font_weight(FontWeight::SEMIBOLD)
-                .on_click(cx.listener(|painel, _, _, cx| painel.salvar_perfil(cx)))
-        })
-        .child(rotulo);
-    let aviso = dica(gravacao, nome.is_empty()).map(|texto| {
-        div()
-            .text_size(px(11.))
-            .text_color(theme::aviso())
-            .child(texto)
-    });
-    v_flex()
-        .gap(px(6.))
-        .child(
-            h_flex()
-                .gap(px(6.))
-                .child(
-                    Input::new(&painel.nome)
-                        .disabled(!painel.conectado())
-                        .font_family(mono.clone())
-                        .flex_1()
-                        .min_w_0(),
-                )
-                .child(botao_salvar),
-        )
-        .children(aviso)
-}
-
-pub(super) fn perfis(painel: &Painel, mono: &SharedString, cx: &Context<Painel>) -> Option<Div> {
-    let existentes = painel.status.perfis.as_deref()?;
-    let destaque = painel.destaque();
-    let lista = if existentes.is_empty() {
-        div()
-            .text_size(px(11.))
-            .text_color(theme::texto_apagado())
-            .child("Nenhum perfil salvo")
-    } else {
-        div().child(
-            h_flex().flex_wrap().gap(px(6.)).children(
-                existentes
-                    .iter()
-                    .map(|nome| perfil_com_apagar(painel, nome, destaque, cx)),
-            ),
-        )
-    };
-    Some(
-        cartao()
-            .gap(px(8.))
-            .px(px(12.))
-            .py(px(10.))
-            .child(titulo("PERFIS"))
-            .child(lista)
-            .child(salvar(painel, existentes, mono, cx)),
+            .child(grafico(pontos, graus, atual.rotulo(), e)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dica_do_modo, leitura_do_reforco, porcento};
+    use crate::status::Modo;
+
+    #[test]
+    fn reforco_em_porcento() {
+        assert_eq!(porcento(0), 0);
+        assert_eq!(porcento(66), 26);
+        assert_eq!(porcento(255), 100);
+        assert_eq!(
+            leitura_do_reforco(Some(66)),
+            ("26%".to_owned(), "· 66 de 255".to_owned())
+        );
+        assert_eq!(leitura_do_reforco(None), ("--".to_owned(), String::new()));
+    }
+
+    #[test]
+    fn dica_so_fora_do_auto() {
+        assert_eq!(
+            dica_do_modo(Some(Modo::Silencio)),
+            Some("Vale no modo Auto")
+        );
+        assert_eq!(dica_do_modo(Some(Modo::Max)), Some("Vale no modo Auto"));
+        assert_eq!(dica_do_modo(Some(Modo::Auto)), None);
+        assert_eq!(dica_do_modo(None), None);
+    }
 }

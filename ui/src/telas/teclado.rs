@@ -1,164 +1,54 @@
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, FontWeight, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, px, relative, rgb,
+    Context, Div, FontWeight, ParentElement as _, Stateful, StatefulInteractiveElement as _,
+    Styled as _, div, px, relative, rgb,
 };
 
-use super::{bolinha, botao, cartao, quadradinho};
+use super::disposicao::{Disposicao, Estilo};
+use super::zonas::{Tecla, ZONAS, Zona};
+use super::{botao, halo, quadradinho};
+use crate::animacao;
 use crate::app::Painel;
-use crate::status::{Cor, Luz};
-use crate::theme::{self, Destaque};
+use crate::status::{Cor, Efeito, Luz};
+use crate::velocidade::MEDIA_MS;
 
 const ALTURA_DO_MAPA: f32 = 82.;
 
-type Tecla = [u8; 4];
-
-pub(super) struct Zona {
-    id: &'static str,
-    pub(super) legenda: &'static str,
-    pub(super) descricao: &'static str,
-    largura: f32,
-    teclas: &'static [Tecla],
-    marcadas: &'static [(Tecla, &'static str)],
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Legenda {
+    Nome,
+    NomeEHex(Cor),
+    Desligada,
+    SemLeitura,
 }
 
-const TECLAS_1: &[Tecla] = &[
-    [3, 3, 20, 12],
-    [26, 3, 20, 12],
-    [49, 3, 20, 12],
-    [72, 3, 20, 12],
-    [95, 3, 22, 12],
-    [3, 18, 24, 13],
-    [30, 18, 20, 13],
-    [76, 18, 20, 13],
-    [99, 18, 18, 13],
-    [3, 34, 28, 13],
-    [100, 34, 17, 13],
-    [3, 50, 32, 13],
-    [38, 50, 18, 13],
-    [59, 50, 18, 13],
-    [80, 50, 18, 13],
-    [101, 50, 16, 13],
-    [3, 66, 26, 13],
-    [32, 66, 24, 13],
-    [59, 66, 24, 13],
-    [86, 66, 31, 13],
-];
+fn ciclo(passo: usize, arcoiris: bool) -> [Option<Cor>; 4] {
+    [0, 1, 2, 3].map(|zona| Some(animacao::cor_do_ciclo(passo, zona, arcoiris)))
+}
 
-const WASD: &[(Tecla, &str)] = &[
-    ([53, 18, 20, 13], "W"),
-    ([34, 34, 19, 13], "A"),
-    ([56, 34, 19, 13], "S"),
-    ([78, 34, 19, 13], "D"),
-];
+pub(super) fn previa(luz: Option<Luz>, passo: usize) -> [Option<Cor>; 4] {
+    match luz {
+        Some(Luz::Fixa(cor) | Luz::Respirar(cor)) => [Some(cor); 4],
+        Some(Luz::Zonas(cores)) => cores.map(Some),
+        Some(Luz::Espectro) => ciclo(passo, false),
+        Some(Luz::Arcoiris) => ciclo(passo, true),
+        Some(Luz::Apagada) | None => [None; 4],
+    }
+}
 
-const TECLAS_2: &[Tecla] = &[
-    [3, 3, 20, 12],
-    [26, 3, 20, 12],
-    [49, 3, 20, 12],
-    [72, 3, 20, 12],
-    [95, 3, 18, 12],
-    [3, 18, 20, 13],
-    [26, 18, 20, 13],
-    [49, 18, 20, 13],
-    [72, 18, 20, 13],
-    [95, 18, 18, 13],
-    [3, 34, 20, 13],
-    [26, 34, 20, 13],
-    [49, 34, 20, 13],
-    [72, 34, 20, 13],
-    [95, 34, 18, 13],
-    [3, 50, 20, 13],
-    [26, 50, 20, 13],
-    [49, 50, 20, 13],
-    [72, 50, 20, 13],
-    [95, 50, 18, 13],
-    [3, 66, 110, 13],
-];
-
-const TECLAS_3: &[Tecla] = &[
-    [3, 3, 20, 12],
-    [26, 3, 20, 12],
-    [49, 3, 20, 12],
-    [72, 3, 45, 12],
-    [3, 18, 20, 13],
-    [26, 18, 20, 13],
-    [49, 18, 20, 13],
-    [72, 18, 45, 29],
-    [3, 34, 20, 13],
-    [26, 34, 20, 13],
-    [49, 34, 20, 13],
-    [3, 50, 20, 13],
-    [26, 50, 20, 13],
-    [49, 50, 38, 13],
-    [90, 50, 27, 13],
-    [3, 66, 32, 13],
-    [38, 66, 24, 13],
-    [65, 66, 24, 13],
-    [92, 66, 25, 13],
-];
-
-const TECLAS_4: &[Tecla] = &[
-    [3, 3, 18, 12],
-    [24, 3, 18, 12],
-    [45, 3, 18, 12],
-    [66, 3, 19, 12],
-    [3, 18, 18, 13],
-    [24, 18, 18, 13],
-    [45, 18, 18, 13],
-    [66, 18, 19, 29],
-    [3, 34, 18, 13],
-    [24, 34, 18, 13],
-    [45, 34, 18, 13],
-    [3, 50, 18, 13],
-    [24, 50, 18, 13],
-    [45, 50, 18, 13],
-    [66, 50, 19, 29],
-    [3, 66, 39, 13],
-    [45, 66, 18, 13],
-];
-
-pub(super) static ZONAS: [Zona; 4] = [
-    Zona {
-        id: "zona-1",
-        legenda: "WASD",
-        descricao: "Esquerda · WASD",
-        largura: 120.,
-        teclas: TECLAS_1,
-        marcadas: WASD,
-    },
-    Zona {
-        id: "zona-2",
-        legenda: "T-I / B-M",
-        descricao: "Centro · T-I / B-M",
-        largura: 116.,
-        teclas: TECLAS_2,
-        marcadas: &[],
-    },
-    Zona {
-        id: "zona-3",
-        legenda: "Setas",
-        descricao: "Direita · Setas",
-        largura: 120.,
-        teclas: TECLAS_3,
-        marcadas: &[],
-    },
-    Zona {
-        id: "zona-4",
-        legenda: "Tecl. Num",
-        descricao: "Teclado numérico",
-        largura: 88.,
-        teclas: TECLAS_4,
-        marcadas: &[],
-    },
-];
-
-fn luz_das_zonas(luz: Option<Luz>) -> Option<[Cor; 4]> {
-    match luz? {
-        Luz::Espectro => Some(theme::PREVIA_ESPECTRO),
-        Luz::Arcoiris => Some(theme::PREVIA_ARCOIRIS),
-        outra => outra.cores(),
+pub(super) fn legenda(luz: Option<Luz>, conectado: bool, zona: usize) -> Legenda {
+    if !conectado {
+        return Legenda::SemLeitura;
+    }
+    match luz {
+        None => Legenda::SemLeitura,
+        Some(Luz::Apagada) => Legenda::Desligada,
+        Some(Luz::Espectro | Luz::Arcoiris) => Legenda::Nome,
+        Some(atual) => atual
+            .cores()
+            .and_then(|cores| cores.get(zona).copied())
+            .map_or(Legenda::Nome, Legenda::NomeEHex),
     }
 }
 
@@ -170,134 +60,233 @@ fn caixa(tecla: Tecla, largura: f32) -> Div {
         .top(relative(f32::from(topo) / ALTURA_DO_MAPA))
         .w(relative(f32::from(comprimento) / largura))
         .h(relative(f32::from(altura) / ALTURA_DO_MAPA))
-        .rounded(px(2.))
-        .bg(theme::fundo())
+        .rounded(px(3.))
+        .border_1()
 }
 
-fn mapa(zona: &Zona, cor: Option<Cor>) -> Div {
-    let preenchimento = cor.map_or_else(theme::elevado, |c| rgb(c.0));
-    let letra = cor.map_or_else(theme::texto_apagado, |c| rgb(c.0));
+struct Acesa {
+    cor: Option<Cor>,
+    brilho: f32,
+    opacidade: f32,
+}
+
+fn tecla(base: Div, acesa: &Acesa, e: &Estilo) -> Div {
+    base.border_color(e.paleta.borda)
+        .when_some(acesa.cor, |el, cor| {
+            el.border_color(rgb(cor.0))
+                .shadow(vec![halo(rgb(cor.0), 0.24 * acesa.brilho, 8.)])
+        })
+}
+
+fn mapa(zona: &Zona, acesa: &Acesa, e: &Estilo) -> Div {
+    let p = &e.paleta;
     div()
         .relative()
         .w_full()
-        .aspect_ratio(zona.largura / ALTURA_DO_MAPA)
-        .rounded(px(3.))
-        .bg(preenchimento)
-        .children(zona.teclas.iter().map(|&tecla| caixa(tecla, zona.largura)))
-        .children(zona.marcadas.iter().map(|&(tecla, marca)| {
-            caixa(tecla, zona.largura)
+        .flex_1()
+        .min_h(px(70.))
+        .opacity(acesa.opacidade)
+        .children(
+            zona.teclas
+                .iter()
+                .map(|&t| tecla(caixa(t, zona.largura), acesa, e).bg(p.poco)),
+        )
+        .children(zona.marcadas.iter().map(|&(t, letra)| {
+            tecla(caixa(t, zona.largura), acesa, e)
+                .bg(p.poco)
                 .flex()
                 .items_center()
                 .justify_center()
-                .border_1()
-                .border_color(theme::texto())
-                .text_size(px(7.))
+                .text_size(px(e.medidas.zona))
                 .font_weight(FontWeight::BOLD)
-                .text_color(letra)
-                .child(marca)
+                .text_color(p.texto)
+                .child(letra)
         }))
 }
 
-fn legenda(zona: &Zona, indice: usize, marcada: bool, destaque: Destaque) -> Div {
-    let numero = indice.saturating_add(1);
-    let cor_do_nome = if marcada {
-        destaque.texto
-    } else {
-        theme::texto()
-    };
-    h_flex()
-        .justify_between()
-        .gap(px(4.))
-        .px(px(2.))
-        .child(
+fn rodape_da_zona(zona: &Zona, estado: Legenda, marcada: bool, e: &Estilo) -> Div {
+    let (p, m) = (&e.paleta, &e.medidas);
+    let nome = div()
+        .truncate()
+        .text_size(px(m.zona))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(if marcada { p.texto_modo } else { p.texto })
+        .child(zona.nome);
+    let detalhe = match estado {
+        Legenda::NomeEHex(cor) => Some(
             h_flex()
-                .gap(px(5.))
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(cor_do_nome)
-                .when(marcada, |el| el.child(bolinha(destaque.cor, 7.)))
-                .child(format!("Z{numero}")),
-        )
-        .child(
+                .gap(px(6.))
+                .text_size(px(m.hex))
+                .font_family(e.mono.clone())
+                .text_color(p.secundario)
+                .child(quadradinho(rgb(cor.0), 10.))
+                .child(format!("#{cor}")),
+        ),
+        Legenda::Desligada => Some(
             div()
-                .text_size(px(10.))
-                .text_color(theme::texto_apagado())
-                .child(zona.legenda),
-        )
-}
-
-fn codigo(cor: Option<Cor>, mono: &SharedString) -> Div {
-    h_flex()
-        .gap(px(5.))
-        .px(px(2.))
-        .font_family(mono.clone())
-        .text_size(px(10.))
-        .text_color(theme::texto_secundario())
-        .children(cor.map(|c| quadradinho(rgb(c.0), 8.)))
-        .child(cor.map_or_else(|| "--".to_owned(), |c| format!("#{c}")))
+                .text_size(px(m.hex))
+                .text_color(p.apagado)
+                .child("Desligada"),
+        ),
+        Legenda::SemLeitura => Some(
+            div()
+                .text_size(px(m.hex))
+                .text_color(p.apagado)
+                .child("Sem leitura"),
+        ),
+        Legenda::Nome => None,
+    };
+    v_flex()
+        .gap(px(3.))
+        .pt(px(6.))
+        .border_t_1()
+        .border_color(p.borda)
+        .child(nome)
+        .children(detalhe)
 }
 
 struct Estado {
-    previa: Option<Cor>,
-    real: Option<Cor>,
+    acesa: Acesa,
+    legenda: Legenda,
     marcada: bool,
     clicavel: bool,
-    destaque: Destaque,
 }
 
-fn botao_da_zona(
-    zona: &Zona,
-    indice: usize,
-    estado: &Estado,
-    mono: &SharedString,
-) -> Stateful<Div> {
-    botao(zona.id, estado.clicavel, estado.destaque)
+fn cartao_da_zona(zona: &Zona, estado: &Estado, e: &Estilo) -> Stateful<Div> {
+    let p = &e.paleta;
+    botao(zona.id, estado.clicavel, e)
         .opacity(1.)
         .flex_col()
         .items_stretch()
         .justify_start()
         .gap(px(6.))
-        .p(px(6.))
-        .rounded(px(6.))
-        .bg(theme::fundo())
-        .flex_grow(zona.largura)
+        .p(px(8.))
+        .rounded(px(10.))
+        .bg(p.painel)
+        .flex_grow(zona.peso)
         .flex_basis(px(0.))
         .min_w_0()
         .when(estado.marcada, |el| {
-            el.border_2()
-                .border_color(estado.destaque.cor)
-                .bg(estado.destaque.fundo)
-                .p(px(5.))
+            el.border_2().border_color(p.cor).p(px(7.))
         })
-        .child(mapa(zona, estado.previa))
-        .child(legenda(zona, indice, estado.marcada, estado.destaque))
-        .child(codigo(estado.real, mono))
+        .child(mapa(zona, &estado.acesa, e))
+        .child(rodape_da_zona(zona, estado.legenda, estado.marcada, e))
 }
 
-pub(super) fn painel(painel: &Painel, mono: &SharedString, cx: &Context<Painel>) -> Div {
-    let previa = luz_das_zonas(painel.status.luz);
-    let real = painel.status.luz.and_then(Luz::cores);
-    let clicavel = painel.conectado() && matches!(painel.status.luz, Some(Luz::Zonas(_)));
-    let destaque = painel.destaque();
-    cartao()
+pub(super) fn painel(painel: &Painel, e: &Estilo, cx: &Context<Painel>) -> Div {
+    let luz = painel.status.luz;
+    let conectado = painel.conectado();
+    let decorrido = painel.decorrido();
+    let velocidade = painel.velocidade_atual().unwrap_or(MEDIA_MS);
+    let cores = previa(
+        luz.filter(|_| conectado),
+        animacao::passo_do_ciclo(decorrido, velocidade),
+    );
+    let opacidade = if luz.map(Luz::efeito) == Some(Efeito::Respirar) && conectado {
+        animacao::respirar(decorrido, velocidade)
+    } else {
+        1.
+    };
+    let brilho = f32::from(painel.brilho_atual()) / 100.;
+    let clicavel = conectado && matches!(luz, Some(Luz::Zonas(_)));
+    let altura_minima = if e.disposicao == Disposicao::Uma {
+        190.
+    } else {
+        160.
+    };
+    h_flex()
+        .flex_1()
+        .min_h(px(altura_minima))
+        .items_stretch()
+        .gap(px(8.))
         .p(px(10.))
-        .child(
-            h_flex()
-                .items_start()
-                .gap(px(6.))
-                .children(ZONAS.iter().enumerate().map(|(indice, zona)| {
-                    let estado = Estado {
-                        previa: previa.and_then(|cores| cores.get(indice).copied()),
-                        real: real.and_then(|cores| cores.get(indice).copied()),
-                        marcada: clicavel && painel.zona == indice,
-                        clicavel,
-                        destaque,
-                    };
-                    botao_da_zona(zona, indice, &estado, mono).when(clicavel, |el| {
-                        el.on_click(cx.listener(move |painel, _, window, cx| {
-                            painel.escolher_zona(indice, window, cx);
-                        }))
-                    })
-                })),
-        )
+        .rounded(px(14.))
+        .border_1()
+        .border_color(e.paleta.borda)
+        .bg(e.paleta.poco)
+        .children(ZONAS.iter().enumerate().map(|(indice, zona)| {
+            let estado = Estado {
+                acesa: Acesa {
+                    cor: cores.get(indice).copied().flatten(),
+                    brilho,
+                    opacidade,
+                },
+                legenda: legenda(luz, conectado, indice),
+                marcada: clicavel && painel.zona == indice,
+                clicavel,
+            };
+            cartao_da_zona(zona, &estado, e).when(clicavel, |el| {
+                el.on_click(cx.listener(move |painel, _, window, cx| {
+                    painel.escolher_zona(indice, window, cx);
+                }))
+            })
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Legenda, ZONAS, legenda, previa};
+    use crate::status::{Cor, Luz};
+
+    const VERMELHO: Cor = Cor(0x00FF_0000);
+    const AZUL: Cor = Cor(0x0000_00FF);
+
+    #[test]
+    fn previa_de_cor_fixa_e_por_zona() {
+        assert_eq!(previa(Some(Luz::Fixa(VERMELHO)), 0), [Some(VERMELHO); 4]);
+        assert_eq!(previa(Some(Luz::Respirar(AZUL)), 3), [Some(AZUL); 4]);
+        let zonas = [VERMELHO, AZUL, VERMELHO, AZUL];
+        assert_eq!(
+            previa(Some(Luz::Zonas(zonas)), 0),
+            [Some(VERMELHO), Some(AZUL), Some(VERMELHO), Some(AZUL)]
+        );
+    }
+
+    #[test]
+    fn espectro_pinta_tudo_igual_e_arco_iris_defasa() {
+        let espectro = previa(Some(Luz::Espectro), 2);
+        assert!(espectro.iter().all(|cor| *cor == espectro[0]));
+        let arcoiris = previa(Some(Luz::Arcoiris), 2);
+        assert_ne!(arcoiris[0], arcoiris[1]);
+        assert_ne!(
+            previa(Some(Luz::Espectro), 0),
+            previa(Some(Luz::Espectro), 1)
+        );
+    }
+
+    #[test]
+    fn apagada_e_sem_luz_nao_tem_cor() {
+        assert_eq!(previa(Some(Luz::Apagada), 0), [None; 4]);
+        assert_eq!(previa(None, 0), [None; 4]);
+    }
+
+    #[test]
+    fn legenda_por_efeito() {
+        let fixa = Some(Luz::Fixa(VERMELHO));
+        assert_eq!(legenda(fixa, true, 2), Legenda::NomeEHex(VERMELHO));
+        let zonas = Some(Luz::Zonas([VERMELHO, AZUL, VERMELHO, AZUL]));
+        assert_eq!(legenda(zonas, true, 1), Legenda::NomeEHex(AZUL));
+        assert_eq!(
+            legenda(Some(Luz::Respirar(AZUL)), true, 0),
+            Legenda::NomeEHex(AZUL)
+        );
+        assert_eq!(legenda(Some(Luz::Espectro), true, 0), Legenda::Nome);
+        assert_eq!(legenda(Some(Luz::Arcoiris), true, 3), Legenda::Nome);
+        assert_eq!(legenda(Some(Luz::Apagada), true, 0), Legenda::Desligada);
+    }
+
+    #[test]
+    fn legenda_sem_servico_ou_sem_luz() {
+        assert_eq!(
+            legenda(Some(Luz::Fixa(AZUL)), false, 0),
+            Legenda::SemLeitura
+        );
+        assert_eq!(legenda(None, true, 0), Legenda::SemLeitura);
+    }
+
+    #[test]
+    fn zonas_tem_o_nome_do_desenho() {
+        let nomes = ZONAS.each_ref().map(|zona| zona.nome);
+        assert_eq!(nomes, ["WASD", "Centro", "Direita", "Numérico"]);
+    }
 }

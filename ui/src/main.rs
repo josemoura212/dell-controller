@@ -1,3 +1,4 @@
+mod animacao;
 mod app;
 mod perfil;
 mod recursos;
@@ -24,6 +25,8 @@ use crate::recursos::Recursos;
 
 const TITULO: &str = "Dell Controller";
 const APP_ID: &str = "dell-ui";
+// A fonte padrão do sistema costuma ser variável, e o gpui a desenha sempre no peso normal.
+const FONTES_COM_NEGRITO: [&str; 3] = ["Liberation Sans", "Noto Sans", "DejaVu Sans"];
 const LARGURA_INICIAL: f32 = 900.;
 const ALTURA_INICIAL: f32 = 600.;
 
@@ -55,6 +58,7 @@ fn instancia_unica(mostrar: Sender<()>) -> io::Result<bool> {
 fn iniciar(pedidos_de_mostrar: Receiver<()>, cx: &mut App) {
     gpui_kit::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
+    escolher_fonte(cx);
     let (pedidos, respostas) = match servico::iniciar() {
         Ok(canais) => canais,
         Err(err) => {
@@ -86,6 +90,16 @@ fn iniciar(pedidos_de_mostrar: Receiver<()>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+fn escolher_fonte(cx: &mut App) {
+    let instaladas = cx.text_system().all_font_names();
+    let fonte = FONTES_COM_NEGRITO
+        .into_iter()
+        .find(|fonte| instaladas.iter().any(|nome| nome == fonte));
+    if let Some(fonte) = fonte {
+        Theme::global_mut(cx).font_family = fonte.into();
+    }
 }
 
 fn mostrar_janela(cx: &mut App) {
