@@ -198,6 +198,33 @@ impl Bandeja {
             .unwrap_or(usize::MAX);
         self.radio("velocidade", selected, opcoes)
     }
+
+    fn perfis(&self) -> Option<MenuItem<Self>> {
+        let lista = nomes_dos_perfis(self.campo_do_status("perfis"));
+        if lista.is_empty() {
+            return None;
+        }
+        let atual = self.campo_do_status("perfil");
+        let selected = lista
+            .iter()
+            .position(|nome| *nome == atual)
+            .unwrap_or(usize::MAX);
+        let opcoes = lista
+            .into_iter()
+            .map(|nome| (nome.to_owned(), nome.to_owned()))
+            .collect();
+        Some(submenu(
+            "Perfis",
+            self.radio("perfil usar", selected, opcoes),
+        ))
+    }
+}
+
+fn nomes_dos_perfis(texto: &str) -> Vec<&str> {
+    texto
+        .split(',')
+        .filter(|nome| !matches!(*nome, "" | "-"))
+        .collect()
 }
 
 fn em_texto(opcoes: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -278,6 +305,9 @@ impl Tray for Bandeja {
             submenu("Luz do teclado", self.opcoes("luz", &LUZES)),
             submenu("Velocidade dos efeitos", self.velocidades()),
             submenu("Brilho", self.opcoes("brilho", &BRILHOS)),
+        ]);
+        itens.extend(self.perfis());
+        itens.extend([
             MenuItem::Separator,
             StandardItem {
                 label: "Fechar o ícone".to_owned(),
@@ -429,6 +459,22 @@ mod tests {
         assert_eq!(salvas("1800,2500"), [1800, 2500]);
         assert_eq!(salvas("1800"), [1800]);
         assert_eq!(salvas("-"), [0_u16; 0]);
+    }
+
+    #[test]
+    fn le_a_lista_de_perfis_do_status() {
+        assert_eq!(nomes_dos_perfis("noite,jogo_1"), ["noite", "jogo_1"]);
+        assert_eq!(nomes_dos_perfis("noite"), ["noite"]);
+        assert_eq!(nomes_dos_perfis("-"), [""; 0]);
+        assert_eq!(nomes_dos_perfis(""), [""; 0]);
+    }
+
+    #[test]
+    fn perfil_atual_e_a_lista_vem_do_status() {
+        let status = format!("{STATUS} perfil=noite perfis=jogo,noite");
+        assert_eq!(campo(&status, "perfil"), "noite");
+        assert_eq!(campo(&status, "perfis"), "jogo,noite");
+        assert_eq!(campo(STATUS, "perfil"), "-");
     }
 
     #[test]

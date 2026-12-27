@@ -3,22 +3,36 @@ use std::path::Path;
 use std::sync::mpsc::Receiver;
 
 use anyhow::{Context, Result};
-use teclado::KeyboardController;
+use teclado::{Battery, KeyboardController};
 
-use crate::comando::{Luz, Velocidade};
+use crate::comando::{Bateria, Luz, Velocidade};
 use crate::registrar;
 
 const LUZ_DE_FUNDO: &str = "/sys/class/leds/dell::kbd_backlight";
 
-type Pedido = (Option<Luz>, Option<u8>, Velocidade);
+pub(crate) type Pedido = (Option<Luz>, Option<u8>, Velocidade, Bateria);
 
-fn aplicar_efeito(teclado: &KeyboardController, luz: Luz, velocidade: Velocidade) -> Result<()> {
+const fn na_bateria(bateria: Bateria) -> Battery {
+    match bateria {
+        Bateria::Igual => Battery::Same,
+        Bateria::Meio => Battery::Half,
+        Bateria::Apagada => Battery::Off,
+    }
+}
+
+fn aplicar_efeito(
+    teclado: &KeyboardController,
+    luz: Luz,
+    velocidade: Velocidade,
+    bateria: Bateria,
+) -> Result<()> {
+    let bateria = na_bateria(bateria);
     match luz {
-        Luz::Fixa(cor) => teclado.set_static(cor),
-        Luz::Zonas(cores) => teclado.set_four_zone_colors(cores),
-        Luz::Respirar(cor) => teclado.set_morph(cor, velocidade.duracao()),
-        Luz::Espectro => teclado.set_spectrum(velocidade.duracao()),
-        Luz::Arcoiris => teclado.set_rainbow(velocidade.duracao()),
+        Luz::Fixa(cor) => teclado.set_static(cor, bateria),
+        Luz::Zonas(cores) => teclado.set_four_zone_colors(cores, bateria),
+        Luz::Respirar(cor) => teclado.set_morph(cor, velocidade.duracao(), bateria),
+        Luz::Espectro => teclado.set_spectrum(velocidade.duracao(), bateria),
+        Luz::Arcoiris => teclado.set_rainbow(velocidade.duracao(), bateria),
         Luz::Apagada => teclado.remove_all_animations(),
     }
 }
@@ -34,13 +48,16 @@ fn acender_fundo() -> Result<()> {
     fs::write(pasta.join("brightness"), maximo.trim()).context("acender a luz de fundo")
 }
 
-fn aplicar(anterior: Option<Pedido>, (luz, brilho, velocidade): Pedido) -> Result<()> {
+fn aplicar(anterior: Option<Pedido>, (luz, brilho, velocidade, bateria): Pedido) -> Result<()> {
     let animada = matches!(luz, Some(Luz::Respirar(_) | Luz::Espectro | Luz::Arcoiris));
-    let mesma_luz = anterior.is_some_and(|(aplicada, _, anterior)| {
-        aplicada == luz && (anterior == velocidade || !animada)
+    let apagada = luz == Some(Luz::Apagada);
+    let usa_bateria = luz.is_some() && !apagada;
+    let mesma_luz = anterior.is_some_and(|(aplicada, _, anterior, anterior_bateria)| {
+        aplicada == luz
+            && (anterior == velocidade || !animada)
+            && (anterior_bateria == bateria || !usa_bateria)
     });
     // Sem escolha nenhuma não se abre o aparelho. Apagada não tem brilho: o dim o acenderia.
-    let apagada = luz == Some(Luz::Apagada);
     if (luz.is_none() && brilho.is_none()) || (mesma_luz && apagada) {
         return Ok(());
     }
@@ -49,7 +66,7 @@ fn aplicar(anterior: Option<Pedido>, (luz, brilho, velocidade): Pedido) -> Resul
     if let Some(nova) = luz
         && !mesma_luz
     {
-        aplicar_efeito(&teclado, nova, velocidade)?;
+        aplicar_efeito(&teclado, nova, velocidade, bateria)?;
         if !apagada && let Err(erro) = acender_fundo() {
             registrar(&format!("luz: {erro:#}"));
         }

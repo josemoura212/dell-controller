@@ -2,6 +2,8 @@ use std::fmt;
 
 use anyhow::{Context, Result, bail};
 
+use crate::perfis::{Nome, Perfil};
+
 pub(crate) type Cor = [u8; 3];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,12 +22,39 @@ impl Modo {
         }
     }
 
-    fn ler(texto: &str) -> Result<Self> {
+    pub(crate) fn ler(texto: &str) -> Result<Self> {
         match texto {
             "auto" => Ok(Self::Auto),
             "max" => Ok(Self::Max),
             "silencio" => Ok(Self::Silencio),
             _ => bail!("modo inválido: {texto}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Bateria {
+    Igual,
+    #[default]
+    Meio,
+    Apagada,
+}
+
+impl Bateria {
+    pub(crate) const fn nome(self) -> &'static str {
+        match self {
+            Self::Igual => "igual",
+            Self::Meio => "meio",
+            Self::Apagada => "apagada",
+        }
+    }
+
+    pub(crate) fn ler(texto: &str) -> Result<Self> {
+        match texto {
+            "igual" => Ok(Self::Igual),
+            "meio" => Ok(Self::Meio),
+            "apagada" => Ok(Self::Apagada),
+            _ => bail!("bateria inválida: {texto} (use igual, meio ou apagada)"),
         }
     }
 }
@@ -70,7 +99,7 @@ impl Luz {
         })
     }
 
-    fn ler(texto: &str) -> Result<Self> {
+    pub(crate) fn ler(texto: &str) -> Result<Self> {
         let (tipo, cores) = texto.split_once(':').map_or_else(
             || (texto, Vec::new()),
             |(tipo, cores)| (tipo, cores.split(',').collect()),
@@ -112,7 +141,7 @@ impl Velocidade {
         }
     }
 
-    fn ler(texto: &str) -> Result<Self> {
+    pub(crate) fn ler(texto: &str) -> Result<Self> {
         match texto {
             "lenta" => Ok(Self::LENTA),
             "media" => Ok(Self::MEDIA),
@@ -229,9 +258,16 @@ pub(crate) enum Comando {
     Velocidade(Velocidade),
     SalvarVelocidade,
     EsquecerVelocidade(Velocidade),
+    Suspender,
+    Retomar,
+    Bateria(Bateria),
+    PerfilSalvar(Nome),
+    PerfilUsar(Nome),
+    PerfilApagar(Nome),
+    PerfilLista,
 }
 
-fn ler_brilho(texto: &str) -> Result<u8> {
+pub(crate) fn ler_brilho(texto: &str) -> Result<u8> {
     let brilho = texto.parse::<u8>().ok().filter(|valor| *valor <= 100);
     brilho.with_context(|| format!("brilho inválido: {texto} (use 0 a 100)"))
 }
@@ -243,11 +279,18 @@ impl Comando {
             ["status"] => Self::Status,
             ["modo", "alternar"] => Self::AlternarModo,
             ["modo", modo] => Self::Modo(Modo::ler(modo)?),
+            ["luz", "suspender"] => Self::Suspender,
+            ["luz", "retomar"] => Self::Retomar,
             ["luz", tipo, cores @ ..] => Self::Luz(Luz::de_partes(tipo, cores)?),
             ["brilho", valor] => Self::Brilho(ler_brilho(valor)?),
+            ["bateria", valor] => Self::Bateria(Bateria::ler(valor)?),
             ["velocidade", "salvar"] => Self::SalvarVelocidade,
             ["velocidade", "esquecer", valor] => Self::EsquecerVelocidade(Velocidade::ler(valor)?),
             ["velocidade", valor] => Self::Velocidade(Velocidade::ler(valor)?),
+            ["perfil", "salvar", nome] => Self::PerfilSalvar(Nome::ler(nome)?),
+            ["perfil", "usar", nome] => Self::PerfilUsar(Nome::ler(nome)?),
+            ["perfil", "apagar", nome] => Self::PerfilApagar(Nome::ler(nome)?),
+            ["perfil", "lista"] => Self::PerfilLista,
             _ => bail!("comando inválido: {}", linha.trim()),
         })
     }
@@ -263,6 +306,9 @@ pub(crate) struct Estado {
     pub(crate) brilho: Option<u8>,
     pub(crate) velocidade: Velocidade,
     salvas: Salvas,
+    pub(crate) bateria: Bateria,
+    /// Passageira: não vai para o arquivo, então um reinício volta com a luz escolhida.
+    suspensa: bool,
 }
 
 impl Default for Estado {
@@ -275,11 +321,13 @@ impl Default for Estado {
             brilho: None,
             velocidade: Velocidade::MEDIA,
             salvas: Salvas::default(),
+            bateria: Bateria::Meio,
+            suspensa: false,
         }
     }
 }
 
-fn ou_traco<T: fmt::Display>(valor: Option<T>) -> String {
+pub(crate) fn ou_traco<T: fmt::Display>(valor: Option<T>) -> String {
     valor.map_or_else(|| "-".to_owned(), |v| format!("{v}"))
 }
 
@@ -298,12 +346,30 @@ impl Estado {
             }
             Comando::Luz(luz) => self.com_luz(luz),
             Comando::AlternarLuz if self.luz == Some(Luz::Apagada) => self.com_luz(self.ultima_luz),
+            Comando::AlternarLuz if self.suspensa => Self {
+                suspensa: false,
+                ..self
+            },
             Comando::AlternarLuz => self.com_luz(Luz::Apagada),
             Comando::Brilho(brilho) => Self {
                 brilho: Some(brilho),
+                suspensa: false,
                 ..self
             },
-            Comando::Velocidade(velocidade) => Self { velocidade, ..self },
+            Comando::Velocidade(velocidade) => Self {
+                velocidade,
+                suspensa: false,
+                ..self
+            },
+            Comando::Suspender => Self {
+                suspensa: true,
+                ..self
+            },
+            Comando::Retomar => Self {
+                suspensa: false,
+                ..self
+            },
+            Comando::Bateria(bateria) => Self { bateria, ..self },
             Comando::SalvarVelocidade => Self {
                 salvas: self.salvas.guardar(self.velocidade)?,
                 ..self
@@ -312,7 +378,38 @@ impl Estado {
                 salvas: self.salvas.tirar(velocidade)?,
                 ..self
             },
+            Comando::PerfilSalvar(_)
+            | Comando::PerfilUsar(_)
+            | Comando::PerfilApagar(_)
+            | Comando::PerfilLista => bail!("comando de perfil não passa pelo estado"),
         })
+    }
+
+    pub(crate) const fn perfil(self) -> Perfil {
+        Perfil {
+            modo: self.modo,
+            luz: self.luz,
+            brilho: self.brilho,
+            velocidade: self.velocidade,
+            bateria: self.bateria,
+        }
+    }
+
+    pub(crate) fn com_perfil(self, perfil: Perfil) -> Self {
+        let ultima_luz = perfil
+            .luz
+            .filter(|luz| *luz != Luz::Apagada)
+            .unwrap_or(self.ultima_luz);
+        Self {
+            modo: perfil.modo,
+            luz: perfil.luz,
+            ultima_luz,
+            brilho: perfil.brilho,
+            velocidade: perfil.velocidade,
+            bateria: perfil.bateria,
+            suspensa: false,
+            ..self
+        }
     }
 
     fn com_luz(self, luz: Luz) -> Self {
@@ -327,19 +424,30 @@ impl Estado {
             luz: Some(luz),
             ultima_luz,
             brilho,
+            suspensa: false,
             ..self
+        }
+    }
+
+    // Sem luz escolhida o serviço não mexe no teclado, nem para suspender.
+    pub(crate) const fn brilho_aplicado(self) -> Option<u8> {
+        if self.suspensa && self.luz.is_some() {
+            Some(0)
+        } else {
+            self.brilho
         }
     }
 
     pub(crate) fn gravar(self) -> String {
         format!(
-            "modo={}\nluz={}\nultima_luz={}\nbrilho={}\nvelocidade={}\nvelocidades={}\n",
+            "modo={}\nluz={}\nultima_luz={}\nbrilho={}\nvelocidade={}\nvelocidades={}\nbateria={}\n",
             self.modo.nome(),
             ou_traco(self.luz),
             self.ultima_luz,
             ou_traco(self.brilho),
             self.velocidade,
-            self.salvas
+            self.salvas,
+            self.bateria.nome()
         )
     }
 
@@ -368,6 +476,8 @@ impl Estado {
             brilho: brilho.map(ler_brilho).transpose()?,
             velocidade: velocidade.unwrap_or(Velocidade::MEDIA),
             salvas: campo("velocidades").map_or_default(Salvas::ler),
+            bateria: campo("bateria").and_then(Bateria::ler).unwrap_or_default(),
+            suspensa: false,
         })
     }
 }
@@ -390,7 +500,8 @@ pub(crate) struct Leitura {
 pub(crate) fn linha_status(estado: Estado, leitura: Leitura) -> String {
     format!(
         "modo={} cpu_c={} gpu_c={} cpu_rpm={} gpu_rpm={} boost={} limite_w={} cpu_mhz={} \
-         luz={} brilho={} gpu_mhz={} gpu_w={} gpu_limite_w={} corte={} velocidade={} velocidades={}",
+         luz={} brilho={} gpu_mhz={} gpu_w={} gpu_limite_w={} corte={} velocidade={} velocidades={} \
+         suspensa={} bateria={}",
         estado.modo.nome(),
         ou_traco(leitura.cpu_c),
         ou_traco(leitura.gpu_c),
@@ -406,7 +517,9 @@ pub(crate) fn linha_status(estado: Estado, leitura: Leitura) -> String {
         ou_traco(leitura.gpu_limite_w),
         if leitura.corte { "sim" } else { "nao" },
         estado.velocidade,
-        estado.salvas
+        estado.salvas,
+        if estado.suspensa { "sim" } else { "nao" },
+        estado.bateria.nome()
     )
 }
 
@@ -428,6 +541,10 @@ fn rotulo(chave: &str) -> (&str, &str) {
         "corte" => ("Corte de proteção", ""),
         "velocidade" => ("Velocidade dos efeitos", ""),
         "velocidades" => ("Velocidades salvas", ""),
+        "suspensa" => ("Luz suspensa", ""),
+        "bateria" => ("Brilho na bateria", ""),
+        "perfil" => ("Perfil", ""),
+        "perfis" => ("Perfis", ""),
         outra => (outra, ""),
     }
 }
@@ -478,6 +595,12 @@ mod tests {
             "velocidade esquecer",
             "velocidade esquecer abc",
             "velocidade esquecer 1800 2000",
+            "luz suspender agora",
+            "luz retomar FF0000",
+            "bateria",
+            "bateria 50",
+            "bateria Meio",
+            "bateria meio apagada",
         ];
         for linha in invalidos {
             assert!(Comando::ler(linha).is_err(), "{linha}");
@@ -582,7 +705,7 @@ mod tests {
         let livre = aplicar(livre, "velocidade salvar").unwrap();
         let gravado = livre.gravar();
         assert!(
-            gravado.ends_with("velocidade=1800\nvelocidades=1800\n"),
+            gravado.ends_with("velocidade=1800\nvelocidades=1800\nbateria=meio\n"),
             "{gravado}"
         );
         assert_eq!(Estado::ler(&gravado).unwrap(), livre);
@@ -611,7 +734,7 @@ mod tests {
             linha_status(estado, leitura),
             "modo=auto cpu_c=72 gpu_c=- cpu_rpm=- gpu_rpm=- boost=122 limite_w=- cpu_mhz=- \
              luz=fixa:FFFFFF brilho=80 gpu_mhz=- gpu_w=- gpu_limite_w=- corte=nao \
-             velocidade=media velocidades=-"
+             velocidade=media velocidades=- suspensa=nao bateria=meio"
         );
     }
 
@@ -622,11 +745,158 @@ mod tests {
         let estado = aplicar(estado, "velocidade salvar").unwrap();
         let estado = aplicar(estado, "velocidade 1800").unwrap();
         let estado = aplicar(estado, "velocidade salvar").unwrap();
-        assert!(status(estado).ends_with("velocidade=1800 velocidades=1800,2500"));
+        let fim = "suspensa=nao bateria=meio";
+        assert!(status(estado).ends_with(&format!("velocidade=1800 velocidades=1800,2500 {fim}")));
         let rapida = aplicar(estado, "velocidade rapida").unwrap();
-        assert!(status(rapida).ends_with("velocidade=rapida velocidades=1800,2500"));
+        assert!(
+            status(rapida).ends_with(&format!("velocidade=rapida velocidades=1800,2500 {fim}"))
+        );
         let por_ms = aplicar(estado, "velocidade 3000").unwrap();
-        assert!(status(por_ms).ends_with("velocidade=lenta velocidades=1800,2500"));
+        assert!(status(por_ms).ends_with(&format!("velocidade=lenta velocidades=1800,2500 {fim}")));
+    }
+
+    #[test]
+    fn le_suspender_retomar_e_bateria() {
+        let pedido = |linha| Comando::ler(linha).unwrap();
+        assert_eq!(pedido("luz suspender"), Comando::Suspender);
+        assert_eq!(pedido("luz retomar"), Comando::Retomar);
+        assert_eq!(pedido("bateria igual"), Comando::Bateria(Bateria::Igual));
+        assert_eq!(pedido("bateria meio"), Comando::Bateria(Bateria::Meio));
+        assert_eq!(
+            pedido("bateria apagada"),
+            Comando::Bateria(Bateria::Apagada)
+        );
+    }
+
+    fn suspensa_com(luz: &str) -> Estado {
+        let estado = aplicar(Estado::default(), luz).unwrap();
+        let estado = aplicar(estado, "brilho 60").unwrap();
+        aplicar(estado, "luz suspender").unwrap()
+    }
+
+    #[test]
+    fn suspender_apaga_e_retomar_volta_ao_de_antes() {
+        let acesa = aplicar(Estado::default(), "luz espectro").unwrap();
+        let acesa = aplicar(acesa, "brilho 60").unwrap();
+        let acesa = aplicar(acesa, "velocidade 1800").unwrap();
+        assert_eq!(acesa.brilho_aplicado(), Some(60));
+
+        let suspensa = aplicar(acesa, "luz suspender").unwrap();
+        assert_eq!(suspensa.brilho_aplicado(), Some(0));
+        assert_eq!(suspensa.luz, acesa.luz);
+        assert_eq!(suspensa.brilho, acesa.brilho);
+        assert_eq!(suspensa.velocidade, acesa.velocidade);
+        assert_eq!(aplicar(suspensa, "luz suspender").unwrap(), suspensa);
+
+        let retomada = aplicar(suspensa, "luz retomar").unwrap();
+        assert_eq!(retomada, acesa);
+        assert_eq!(retomada.brilho_aplicado(), Some(60));
+        assert_eq!(aplicar(retomada, "luz retomar").unwrap(), acesa);
+    }
+
+    #[test]
+    fn mudar_luz_brilho_ou_velocidade_retoma() {
+        let suspensa = suspensa_com("luz fixa FF0000");
+        for linha in [
+            "luz espectro",
+            "luz apagada",
+            "brilho 30",
+            "velocidade 1800",
+        ] {
+            let estado = aplicar(suspensa, linha).unwrap();
+            assert_eq!(estado.brilho_aplicado(), estado.brilho, "{linha}");
+            assert!(status_de(estado).contains("suspensa=nao"), "{linha}");
+        }
+        for linha in ["modo max", "bateria apagada"] {
+            let estado = aplicar(suspensa, linha).unwrap();
+            assert_eq!(estado.brilho_aplicado(), Some(0), "{linha}");
+            assert!(status_de(estado).contains("suspensa=sim"), "{linha}");
+        }
+    }
+
+    fn status_de(estado: Estado) -> String {
+        linha_status(estado, Leitura::default())
+    }
+
+    #[test]
+    fn tecla_da_luz_na_suspensao_so_retoma() {
+        let suspensa = suspensa_com("luz fixa FF0000");
+        let retomada = suspensa.com(Comando::AlternarLuz).unwrap();
+        assert_eq!(retomada.luz, Some(Luz::Fixa([255, 0, 0])));
+        assert_eq!(retomada.brilho_aplicado(), Some(60));
+        assert!(status_de(retomada).contains("suspensa=nao"));
+    }
+
+    #[test]
+    fn retomar_mantem_apagada_a_luz_que_ja_era_apagada() {
+        let suspensa = suspensa_com("luz apagada");
+        let retomada = aplicar(suspensa, "luz retomar").unwrap();
+        assert_eq!(retomada.luz, Some(Luz::Apagada));
+        assert!(status_de(retomada).contains("suspensa=nao"));
+
+        let acesa = suspensa.com(Comando::AlternarLuz).unwrap();
+        assert_eq!(acesa.luz, Some(Luz::Fixa([255, 255, 255])));
+        assert!(status_de(acesa).contains("suspensa=nao"));
+    }
+
+    #[test]
+    fn sem_luz_escolhida_suspender_nao_pede_brilho() {
+        let suspensa = aplicar(Estado::default(), "luz suspender").unwrap();
+        assert_eq!(suspensa.brilho_aplicado(), None);
+        assert!(status_de(suspensa).contains("luz=- brilho=-"));
+        assert!(status_de(suspensa).contains("suspensa=sim"));
+    }
+
+    #[test]
+    fn suspensao_nao_vai_para_o_arquivo() {
+        let suspensa = suspensa_com("luz respirar 0000FF");
+        assert!(!suspensa.gravar().contains("suspensa"));
+        let reiniciada = Estado::ler(&suspensa.gravar()).unwrap();
+        assert_eq!(reiniciada, aplicar(suspensa, "luz retomar").unwrap());
+        assert!(status_de(reiniciada).contains("luz=respirar:0000FF brilho=60"));
+        assert_eq!(reiniciada.brilho_aplicado(), Some(60));
+    }
+
+    #[test]
+    fn bateria_e_gravada_e_o_padrao_e_meio() {
+        assert_eq!(Estado::default().bateria, Bateria::Meio);
+        let apagada = aplicar(Estado::default(), "bateria apagada").unwrap();
+        assert_eq!(apagada.bateria, Bateria::Apagada);
+        assert!(apagada.gravar().ends_with("bateria=apagada\n"));
+        assert_eq!(Estado::ler(&apagada.gravar()).unwrap(), apagada);
+        for nome in ["igual", "meio", "apagada"] {
+            let estado = aplicar(Estado::default(), &format!("bateria {nome}")).unwrap();
+            assert_eq!(Estado::ler(&estado.gravar()).unwrap(), estado, "{nome}");
+            assert!(
+                status_de(estado).ends_with(&format!("bateria={nome}")),
+                "{nome}"
+            );
+        }
+    }
+
+    #[test]
+    fn estado_sem_bateria_ou_com_valor_estragado_vira_meio() {
+        let base = "modo=max\nluz=espectro\nultima_luz=espectro\nbrilho=80\n";
+        assert_eq!(Estado::ler(base).unwrap().bateria, Bateria::Meio);
+        for estragado in ["bateria=", "bateria=xyz", "bateria=Apagada", "bateria=50"] {
+            let estado = Estado::ler(&format!("{base}{estragado}\n")).unwrap();
+            assert_eq!(estado.bateria, Bateria::Meio, "{estragado}");
+            assert_eq!(estado.modo, Modo::Max, "{estragado}");
+            assert_eq!(estado.luz, Some(Luz::Espectro), "{estragado}");
+        }
+    }
+
+    #[test]
+    fn mudar_a_bateria_nao_mexe_no_resto() {
+        let acesa = aplicar(Estado::default(), "luz arcoiris").unwrap();
+        let igual = aplicar(acesa, "bateria igual").unwrap();
+        assert_eq!(
+            igual,
+            Estado {
+                bateria: Bateria::Igual,
+                ..acesa
+            }
+        );
     }
 
     #[test]

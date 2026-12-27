@@ -53,9 +53,34 @@ dell velocidade 1800                          # livre, de 300 a 6000 ms por pass
 dell velocidade salvar                        # guarda a atual na lista (até 5, só livres)
 dell velocidade esquecer 1800                 # tira da lista
 dell brilho 50
+dell luz suspender                            # apaga o teclado sem mudar a luz escolhida
+dell luz retomar                              # volta ao efeito, brilho e velocidade de antes
+dell bateria meio                             # brilho fora da tomada: igual, meio (padrão) ou apagada
+dell perfil salvar noite                      # grava modo, luz, brilho, velocidade e bateria; mesmo nome substitui
+dell perfil usar noite                        # aplica tudo de uma vez e retoma a luz se estava suspensa
+dell perfil apagar noite
+dell perfil lista                             # nomes em ordem alfabética, separados por vírgula, ou "-"
 ```
 
 As velocidades salvas aparecem depois das três prontas no menu da bandeja e sobrevivem a reinício. Salvar e esquecer só existem pelo comando e pela tela.
+
+`suspender` só baixa o brilho do teclado a 0, sem regravar o efeito, e `retomar` devolve o brilho escolhido. A suspensão não é gravada: um reinício do serviço volta com a luz escolhida. Suspender duas vezes ou retomar sem suspender não muda nada. Mudar a luz, o brilho ou a velocidade, ou apertar a tecla da luz, também retoma. Sem nenhuma luz escolhida, o serviço não mexe no teclado.
+
+`bateria` vale só fora da tomada e é gravado: `igual` usa as mesmas cores da tomada, `meio` (padrão) reduz as cores fixas, em zonas e de respirar à metade, e `apagada` apaga o teclado. Espectro e arco-íris sempre mantiveram as cores da tomada na bateria, então para eles `igual` e `meio` não mudam nada.
+
+Perfis têm de 1 a 20 caracteres entre `a-z`, `0-9`, `-` e `_` (só `-` não vale), até 10, e ficam em `/var/lib/dell-controller/perfis`. Um perfil não guarda a lista de velocidades salvas nem a suspensão. O `dell` mostra `perfil` (o primeiro, em ordem alfabética, cujos valores são iguais ao estado atual, ou `-`) e `perfis`. Perfil estragado no arquivo é ignorado e registrado no journal. A bandeja ganha o submenu "Perfis" quando há algum.
+
+### Apagar a luz ao ficar parado
+
+No `~/.config/hypr/hypridle.conf`, junto dos outros `listener`:
+
+```
+listener {
+    timeout = 120
+    on-timeout = dell luz suspender
+    on-resume = dell luz retomar
+}
+```
 
 O registro do serviço fica em `journalctl -u dell-controller`.
 

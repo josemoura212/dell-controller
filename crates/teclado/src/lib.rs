@@ -8,4 +8,4 @@ mod elc_constants;
 mod hid_report;
 mod keyboard;
 
-pub use keyboard::KeyboardController;
+pub use keyboard::{Battery, KeyboardController};

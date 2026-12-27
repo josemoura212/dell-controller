@@ -16,6 +16,23 @@ const RED: [u8; 3] = [255, 0, 0];
 const GREEN: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Battery {
+    Same,
+    Half,
+    Off,
+}
+
+impl Battery {
+    fn color(self, color: [u8; 3]) -> [u8; 3] {
+        match self {
+            Self::Same => color,
+            Self::Half => half(color),
+            Self::Off => OFF,
+        }
+    }
+}
+
 pub struct KeyboardController {
     elc: Elc,
 }
@@ -144,65 +161,73 @@ impl KeyboardController {
         Ok(())
     }
 
-    pub fn set_static(&self, color: [u8; 3]) -> Result<()> {
+    // Nos efeitos em ciclo só `Off` age na bateria: as cores na bateria sempre foram as da tomada.
+    fn save_cycle(&self, battery: Battery, body: &impl Fn() -> Result<()>) -> Result<()> {
+        for animation in [AC_CHARGED, AC_CHARGING, DC_ON] {
+            if animation == DC_ON && battery == Battery::Off {
+                self.apply_color(animation, OFF)?;
+            } else {
+                self.save_animation(animation, body)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_static(&self, color: [u8; 3], battery: Battery) -> Result<()> {
         self.set_dim(0)?;
         self.apply_color(AC_SLEEP, OFF)?;
         self.apply_color(AC_CHARGED, color)?;
         self.apply_color(AC_CHARGING, color)?;
         self.apply_color(DC_SLEEP, OFF)?;
-        self.apply_color(DC_ON, half(color))?;
+        self.apply_color(DC_ON, battery.color(color))?;
         self.finish()
     }
 
-    pub fn set_morph(&self, color: [u8; 3], duration: u16) -> Result<()> {
+    pub fn set_morph(&self, color: [u8; 3], duration: u16, battery: Battery) -> Result<()> {
         self.set_dim(0)?;
         self.apply_color(AC_SLEEP, OFF)?;
         self.apply_morph(AC_CHARGED, color, duration)?;
         self.apply_morph(AC_CHARGING, color, duration)?;
         self.apply_color(DC_SLEEP, OFF)?;
-        self.apply_morph(DC_ON, half(color), duration)?;
+        self.apply_morph(DC_ON, battery.color(color), duration)?;
         self.finish()
     }
 
-    pub fn set_four_zone_colors(&self, colors: [[u8; 3]; 4]) -> Result<()> {
+    pub fn set_four_zone_colors(&self, colors: [[u8; 3]; 4], battery: Battery) -> Result<()> {
         self.set_dim(0)?;
         self.apply_color(AC_SLEEP, OFF)?;
         self.apply_color(DC_SLEEP, OFF)?;
         self.apply_zones(AC_CHARGED, colors)?;
         self.apply_zones(AC_CHARGING, colors)?;
-        self.apply_zones(DC_ON, colors.map(half))?;
+        self.apply_zones(DC_ON, colors.map(|color| battery.color(color)))?;
         self.finish()
     }
 
-    pub fn set_spectrum(&self, duration: u16) -> Result<()> {
+    pub fn set_spectrum(&self, duration: u16, battery: Battery) -> Result<()> {
         self.set_dim(0)?;
         let cycle = spectrum(duration);
-        for animation in [AC_CHARGED, AC_CHARGING, DC_ON] {
-            self.save_animation(animation, || {
-                self.elc.start_series(&ZONES_ALL, 1)?;
-                self.elc.add_action(&cycle)
-            })?;
-        }
+        self.save_cycle(battery, &|| {
+            self.elc.start_series(&ZONES_ALL, 1)?;
+            self.elc.add_action(&cycle)
+        })?;
         self.finish()
     }
 
-    pub fn set_rainbow(&self, duration: u16) -> Result<()> {
+    pub fn set_rainbow(&self, duration: u16, battery: Battery) -> Result<()> {
         self.set_dim(0)?;
         let zones = rainbow(duration);
-        for animation in [AC_CHARGED, AC_CHARGING, DC_ON] {
-            self.save_animation(animation, || {
-                for (zone, cycle) in ZONES_ALL.into_iter().zip(zones) {
-                    self.elc.start_series(&[zone], 1)?;
-                    self.elc.add_action(&cycle)?;
-                }
-                Ok(())
-            })?;
-        }
+        self.save_cycle(battery, &|| {
+            for (zone, cycle) in ZONES_ALL.into_iter().zip(zones) {
+                self.elc.start_series(&[zone], 1)?;
+                self.elc.add_action(&cycle)?;
+            }
+            Ok(())
+        })?;
         self.finish()
     }
 
     pub fn remove_all_animations(&self) -> Result<()> {
-        self.set_static(OFF)?;
+        self.set_static(OFF, Battery::Same)?;
         self.set_dim(100)?;
         self.elc.reset();
         Ok(())
