@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 
+use crate::automatico::Automatico;
 use crate::{Registro, servidor};
 
 const INTERVALO: Duration = Duration::from_millis(400);
@@ -73,9 +74,10 @@ fn notificar(texto: &str) -> Result<()> {
     Ok(())
 }
 
-fn consultar(antes: &mut Option<Visto>) -> Result<()> {
+fn consultar(antes: &mut Option<Visto>, automatico: &mut Automatico) -> Result<()> {
     let linha = servidor::pedir("status")?;
     let agora = ler_status(&linha).context("status sem modo ou luz")?;
+    automatico.volta(&linha);
     let texto = antes
         .as_ref()
         .and_then(|antes| texto_do_aviso(antes, &agora));
@@ -86,8 +88,9 @@ fn consultar(antes: &mut Option<Visto>) -> Result<()> {
 pub(crate) fn vigiar() {
     let mut antes = None;
     let mut registro = Registro::default();
+    let mut automatico = Automatico::iniciar();
     loop {
-        let erro = consultar(&mut antes).err();
+        let erro = consultar(&mut antes, &mut automatico).err();
         registro.anotar(
             erro.map(|erro| format!("avisos: {erro:#}"))
                 .into_iter()

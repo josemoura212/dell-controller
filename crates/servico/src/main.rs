@@ -1,3 +1,4 @@
+mod automatico;
 mod avisos;
 mod comando;
 mod controle;
