@@ -1,0 +1,12 @@
+[Unit]
+Description=Ícone do Dell Controller na bandeja
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/dell-bandeja
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

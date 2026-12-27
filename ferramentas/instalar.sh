@@ -1,0 +1,17 @@
+#!/bin/bash
+# Uso: pkexec <caminho>/ferramentas/instalar.sh, depois de cargo build --release
+set -euo pipefail
+raiz=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+install -Dm755 "$raiz/target/release/dell" /usr/local/bin/dell
+install -Dm755 "$raiz/target/release/dell-bandeja" /usr/local/bin/dell-bandeja
+install -Dm644 "$raiz/crates/bandeja/dell-bandeja.service" /etc/systemd/user/dell-bandeja.service
+install -Dm644 "$raiz/crates/servico/dell-controller.service" /etc/systemd/system/dell-controller.service
+install -Dm644 "$raiz/crates/servico/dell-avisos.service" /etc/systemd/user/dell-avisos.service
+systemctl daemon-reload
+for servico in nvidia-powerd thermald awccd; do
+    if systemctl cat "$servico.service" >/dev/null 2>&1; then
+        systemctl disable --now "$servico.service"
+    fi
+done
+systemctl enable dell-controller.service
+systemctl restart dell-controller.service
