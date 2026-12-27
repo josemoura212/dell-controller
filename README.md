@@ -7,7 +7,8 @@ Substitui o `awccd`, o `thermald` e o `nvidia-powerd` por um serviço só. Foi t
 ## O que faz
 
 - Ajusta as ventoinhas pela temperatura e o limite do processador entre 30 e 55 W.
-- A partir de 95 °C, põe as ventoinhas no máximo e reduz processador e placa juntos. Em 98 °C, vai direto a 30 W e 900 MHz. Só devolve depois de 10 segundos seguidos em 85 °C ou menos.
+- A partir de 95 °C no processador ou na placa, põe as ventoinhas no máximo e reduz os watts do processador; em 98 °C, vai direto a 30 W. Só sai do corte depois de 10 segundos seguidos em 85 °C ou menos.
+- Freia a placa em degraus de 150 MHz por segundo quando ela chega a 87 °C ou o processador chega a 98 °C. Com 98 °C na própria placa, vai direto a 900 MHz. A frequência volta aos poucos, com a placa em 85 °C ou menos.
 - Limita a placa a 2.100 MHz. No notebook de teste, acima disso ela caía do barramento (Xid 79).
 - Controla a luz do teclado: cor fixa, quatro zonas, respirar, espectro e arco-íris, com brilho e velocidade.
 - Alterna entre automático e máximo pela tecla G.
