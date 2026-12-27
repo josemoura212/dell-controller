@@ -11,8 +11,8 @@ Substitui o `awccd`, o `thermald` e o `nvidia-powerd` por um serviço só. Foi t
 - Limita a placa a 2.100 MHz. No notebook de teste, acima disso ela caía do barramento (Xid 79).
 - Controla a luz do teclado: cor fixa, quatro zonas, respirar, espectro e arco-íris, com brilho e velocidade.
 - Alterna entre automático e máximo pela tecla G.
-- Mostra um ícone na bandeja e avisa quando o modo ou a luz muda.
-- Tem uma janela com temperaturas, modos, cores, brilho e velocidade. A cor muda com o modo: azul no silêncio, roxo no automático e verde no G-Mode.
+- Mostra um ícone na bandeja e avisa quando o modo ou a luz muda. Com `/usr/local/bin/dell-ui` instalado, o item "Abrir painel" (no topo do menu) e o clique esquerdo no ícone abrem a janela, ou trazem para a frente a que já está aberta; o menu fica no clique direito. Sem a janela, o item não aparece e o clique esquerdo abre o menu. A bandeja checa isso ao subir: depois de instalar a janela, rode `systemctl --user restart dell-bandeja`.
+- Tem uma janela com temperaturas, modos, cores, brilho, velocidade, curva da ventoinha e perfis. A cor muda com o modo: azul no silêncio, roxo no automático e verde no G-Mode.
 
 ## Requisitos
 
@@ -88,9 +88,11 @@ Uma curva livre precisa de 2 a 6 pontos, e o serviço recusa com `erro: ...` diz
 
 Exemplo: `dell curva 50:0 75:60 80:150 86:255` passa, no limite do piso, mas `dell curva 50:0 74:0 86:255` não, porque a interpolação dá 21 a 75 °C. A mesma validação vale ao ler o arquivo: arquivo antigo, sem `curva`, ou com valor inválido usa a `padrao` e registra o motivo no journal.
 
-Não mudam com a curva: o corte de 95 °C, a proteção sem leitura de temperatura, o G-Mode, o Silêncio, a descida de no máximo 6 por segundo e o limite de watts. A bandeja tem o submenu "Curva da ventoinha" com Padrão e Silenciosa; uma curva livre não marca nenhuma.
+Não mudam com a curva: o corte de 95 °C, a proteção sem leitura de temperatura, o G-Mode, o Silêncio, a descida de no máximo 6 por segundo e o limite de watts. A bandeja tem o submenu "Curva da ventoinha" com Padrão e Silenciosa; uma curva livre não marca nenhuma. A janela tem os botões Padrão e Silenciosa na coluna da esquerda, abaixo dos cartões; uma curva livre aparece como "Livre" marcada e só se muda pelo comando.
 
 Perfis têm de 1 a 20 caracteres entre `a-z`, `0-9`, `-` e `_` (só `-` não vale), até 10, e ficam em `/var/lib/dell-controller/perfis`. Um perfil não guarda a lista de velocidades salvas nem a suspensão. Perfil gravado sem curva continua valendo e usa a `padrao`. O `dell` mostra `perfil` (o primeiro, em ordem alfabética, cujos valores, curva incluída, são iguais ao estado atual, ou `-`) e `perfis`. Perfil estragado no arquivo é ignorado e registrado no journal. A bandeja ganha o submenu "Perfis" quando há algum.
+
+Na janela, a coluna da esquerda tem um botão por perfil, com o atual marcado, e um × em cada um que pede confirmação ("Apagar?") no próprio botão antes de apagar. Abaixo ficam o campo de nome e o botão "Salvar perfil", que vira "Substituir" quando o nome já existe. A janela troca maiúscula por minúscula e espaço por `-`; o serviço continua sendo quem recusa o que não vale. Se o serviço for antigo e o `dell` não trouxer `curva` ou `perfis`, a seção correspondente não aparece.
 
 ### Trocar de perfil sozinho
 

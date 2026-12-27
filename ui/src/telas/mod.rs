@@ -1,3 +1,4 @@
+mod ajustes;
 mod luz;
 mod teclado;
 mod termometria;
@@ -24,7 +25,9 @@ impl Render for Painel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let estreito = window.viewport_size().width < px(LARGURA_DE_DUAS_COLUNAS);
         let mono = cx.theme().mono_font_family.clone();
-        let termometria = termometria::painel(self, &mono);
+        let termometria = termometria::painel(self, &mono)
+            .children(ajustes::curva(self, cx))
+            .children(ajustes::perfis(self, &mono, cx));
         let luz = luz::painel(self, estreito, &mono, cx);
         h_flex()
             .size_full()

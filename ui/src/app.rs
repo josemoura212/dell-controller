@@ -4,17 +4,21 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState, ValueMapping};
-use gpui_kit::{AppContext as _, Context, Entity, Focusable as _, Rgba, Subscription, Window, rgb};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, Focusable as _, Rgba, Subscription, Window, rgb,
+};
 use smol::Timer;
 use smol::channel::Receiver;
 
+use crate::perfil::{self, Gravacao};
 use crate::servico::{Falha, Pedido, Resposta};
-use crate::status::{Cor, Efeito, Luz, Modo, Status, arredondar};
+use crate::status::{Cor, Curva, Efeito, Luz, Modo, Status, arredondar};
 use crate::theme::{self, COR_INICIAL, Destaque};
 use crate::velocidade::{self, MAXIMO_SALVAS, Velocidade};
 use crate::warn;
 
 const AVISO: Duration = Duration::from_secs(4);
+const CONFIRMACAO: Duration = Duration::from_secs(4);
 const ARRASTO: Duration = Duration::from_millis(1500);
 const PAUSA_DO_ENVIO: Duration = Duration::from_millis(250);
 const SEM_SOLTAR: Duration = Duration::from_secs(30);
@@ -50,11 +54,13 @@ pub(crate) struct Painel {
     mexeu_no_brilho: Option<Instant>,
     escolha: Option<Escolha>,
     geracao_de_envio: u64,
+    apagando: Option<(String, Instant)>,
     pub(crate) hex: Entity<InputState>,
+    pub(crate) nome: Entity<InputState>,
     pub(crate) seletor: Entity<ColorPickerState>,
     pub(crate) brilho: Entity<SliderState>,
     pub(crate) velocidade: Entity<SliderState>,
-    _assinaturas: [Subscription; 4],
+    _assinaturas: [Subscription; 5],
 }
 
 impl Painel {
@@ -65,6 +71,7 @@ impl Painel {
         cx: &mut Context<Self>,
     ) -> Self {
         let hex = cx.new(|cx| InputState::new(window, cx).placeholder("#A000FF"));
+        let nome = cx.new(|cx| InputState::new(window, cx).placeholder("nome do perfil"));
         let seletor = cx.new(|cx| ColorPickerState::new(window, cx));
         let brilho = cx.new(|_| {
             SliderState::new()
@@ -89,6 +96,7 @@ impl Painel {
             cx.subscribe_in(&seletor, window, Self::ao_escolher_no_seletor),
             cx.subscribe_in(&brilho, window, Self::ao_arrastar_brilho),
             cx.subscribe_in(&velocidade, window, Self::ao_mexer_na_velocidade),
+            cx.subscribe_in(&nome, window, Self::ao_digitar_nome),
         ];
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(resposta) = respostas.recv().await {
@@ -111,7 +119,9 @@ impl Painel {
             mexeu_no_brilho: None,
             escolha: None,
             geracao_de_envio: 0,
+            apagando: None,
             hex,
+            nome,
             seletor,
             brilho,
             velocidade,
@@ -234,6 +244,65 @@ impl Painel {
         }
         self.status.modo = Some(modo);
         self.pedir(Pedido::Comando(format!("modo {}", modo.palavra())));
+        cx.notify();
+    }
+
+    pub(crate) fn escolher_curva(&mut self, curva: Curva, cx: &mut Context<Self>) {
+        let Some(comando) = curva.comando().filter(|_| self.conectado()) else {
+            return;
+        };
+        self.status.curva = Some(curva);
+        self.pedir(Pedido::Comando(comando.to_owned()));
+        cx.notify();
+    }
+
+    pub(crate) fn nome_do_perfil(&self, cx: &App) -> String {
+        perfil::normalizar(self.nome.read(cx).value().as_ref())
+    }
+
+    pub(crate) fn usar_perfil(&mut self, nome: &str, cx: &mut Context<Self>) {
+        if !self.conectado() {
+            return;
+        }
+        self.apagando = None;
+        self.status.perfil = Some(nome.to_owned());
+        self.pedir(Pedido::Comando(format!("perfil usar {nome}")));
+        cx.notify();
+    }
+
+    pub(crate) fn salvar_perfil(&self, cx: &mut Context<Self>) {
+        let nome = self.nome_do_perfil(cx);
+        let existentes = self.status.perfis.as_deref().unwrap_or_default();
+        let grava = matches!(
+            perfil::gravacao(&nome, existentes),
+            Gravacao::Nova | Gravacao::Substitui
+        );
+        if !self.conectado() || !grava {
+            return;
+        }
+        self.pedir(Pedido::Comando(format!("perfil salvar {nome}")));
+        cx.notify();
+    }
+
+    pub(crate) fn apagando_agora(&self, nome: &str) -> bool {
+        self.apagando
+            .as_ref()
+            .is_some_and(|(apagando, desde)| apagando == nome && desde.elapsed() < CONFIRMACAO)
+    }
+
+    pub(crate) fn apagar_perfil(&mut self, nome: &str, cx: &mut Context<Self>) {
+        if !self.conectado() {
+            return;
+        }
+        if self.apagando_agora(nome) {
+            self.apagando = None;
+            self.pedir(Pedido::Comando(format!("perfil apagar {nome}")));
+            if let Some(lista) = self.status.perfis.as_mut() {
+                lista.retain(|salvo| salvo != nome);
+            }
+        } else {
+            self.apagando = Some((nome.to_owned(), Instant::now()));
+        }
         cx.notify();
     }
 
@@ -490,6 +559,27 @@ impl Painel {
             let canais = Rgba::from(*tom);
             let cor = Cor::de_canais(canais.r, canais.g, canais.b);
             self.escolher_cor(cor, window, cx);
+        }
+    }
+
+    fn ao_digitar_nome(
+        &mut self,
+        campo: &Entity<InputState>,
+        evento: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match evento {
+            InputEvent::Change => {
+                let texto = campo.read(cx).value().to_string();
+                let normal = perfil::normalizar(&texto);
+                if normal != texto {
+                    campo.update(cx, |campo, cx| campo.set_value(normal, window, cx));
+                }
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => self.salvar_perfil(cx),
+            InputEvent::Blur | InputEvent::Focus => {}
         }
     }
 

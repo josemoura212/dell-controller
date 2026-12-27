@@ -1,4 +1,5 @@
 mod app;
+mod perfil;
 mod recursos;
 mod servico;
 mod single;

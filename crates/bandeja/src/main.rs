@@ -1,6 +1,8 @@
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -9,6 +11,7 @@ use ksni::menu::{RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{Icon, MenuItem, ToolTip, Tray};
 
 const DELL: &str = "/usr/local/bin/dell";
+const DELL_UI: &str = "/usr/local/bin/dell-ui";
 const INTERVALO: Duration = Duration::from_secs(1);
 const LADO: i32 = 64;
 /// Cabeça branca e olhos pretos: o quanto falta para o branco diz onde pintar o olho.
@@ -131,14 +134,34 @@ fn resumo(status: Option<&str>) -> Vec<String> {
     linhas
 }
 
+/// `PAINEL` é decidido ao subir o ícone, porque `MENU_ON_ACTIVATE` é uma constante do tipo.
 #[derive(Debug)]
-struct Bandeja {
+struct Bandeja<const PAINEL: bool> {
     comandos: Sender<Option<String>>,
     status: Option<String>,
     tema: &'static Tema,
 }
 
-impl Bandeja {
+fn painel_instalado(caminho: &Path) -> bool {
+    caminho.is_file()
+}
+
+/// O `systemd-run` põe o painel numa unidade própria: reiniciar a bandeja não o derruba,
+/// e o `status()` espera o próprio `systemd-run`, que sai logo, então não sobra zumbi.
+fn abrir_painel() {
+    thread::spawn(|| {
+        let aberto = Command::new("systemd-run")
+            .args(["--user", "--collect", "--quiet", DELL_UI])
+            .status();
+        match aberto {
+            Ok(status) if status.success() => {}
+            Ok(status) => registrar(&format!("abrir o painel: systemd-run saiu com {status}")),
+            Err(falha) => registrar(&format!("abrir o painel: chamar systemd-run: {falha}")),
+        }
+    });
+}
+
+impl<const PAINEL: bool> Bandeja<PAINEL> {
     fn enviar(&self, comando: Option<String>) {
         // Canal fechado é o programa encerrando.
         let _ = self.comandos.send(comando);
@@ -248,7 +271,10 @@ fn rotulo_ms(ms: u16) -> String {
     format!("{segundos},{} s", fracao.trim_end_matches('0'))
 }
 
-fn submenu(texto: &str, item: MenuItem<Bandeja>) -> MenuItem<Bandeja> {
+fn submenu<const PAINEL: bool>(
+    texto: &str,
+    item: MenuItem<Bandeja<PAINEL>>,
+) -> MenuItem<Bandeja<PAINEL>> {
     SubMenu {
         label: texto.to_owned(),
         submenu: vec![item],
@@ -257,8 +283,14 @@ fn submenu(texto: &str, item: MenuItem<Bandeja>) -> MenuItem<Bandeja> {
     .into()
 }
 
-impl Tray for Bandeja {
-    const MENU_ON_ACTIVATE: bool = true;
+impl<const PAINEL: bool> Tray for Bandeja<PAINEL> {
+    const MENU_ON_ACTIVATE: bool = !PAINEL;
+
+    fn activate(&mut self, _x: i32, _y: i32) {
+        if PAINEL {
+            abrir_painel();
+        }
+    }
 
     fn id(&self) -> String {
         "dell-controller".to_owned()
@@ -288,17 +320,26 @@ impl Tray for Bandeja {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let mut itens: Vec<MenuItem<Self>> = resumo(self.status.as_deref())
-            .into_iter()
-            .map(|label| {
+        let mut itens: Vec<MenuItem<Self>> = Vec::new();
+        if PAINEL {
+            itens.extend([
                 StandardItem {
-                    label,
-                    enabled: false,
+                    label: "Abrir painel".to_owned(),
+                    activate: Box::new(|_: &mut Self| abrir_painel()),
                     ..Default::default()
                 }
-                .into()
-            })
-            .collect();
+                .into(),
+                MenuItem::Separator,
+            ]);
+        }
+        itens.extend(resumo(self.status.as_deref()).into_iter().map(|label| {
+            StandardItem {
+                label,
+                enabled: false,
+                ..Default::default()
+            }
+            .into()
+        }));
         itens.extend([
             MenuItem::Separator,
             self.opcoes("modo", &MODOS),
@@ -361,8 +402,16 @@ fn avisar_falha(comando: &str, erro: &str) {
 }
 
 fn rodar() -> Result<()> {
+    if painel_instalado(Path::new(DELL_UI)) {
+        laco::<true>()
+    } else {
+        laco::<false>()
+    }
+}
+
+fn laco<const PAINEL: bool>() -> Result<()> {
     let (comandos, pedidos) = mpsc::channel();
-    let bandeja = Bandeja {
+    let bandeja = Bandeja::<PAINEL> {
         comandos,
         status: None,
         tema: tema_do_sistema(),
@@ -477,6 +526,14 @@ mod tests {
         assert_eq!(campo(&status, "perfil"), "noite");
         assert_eq!(campo(&status, "perfis"), "jogo,noite");
         assert_eq!(campo(STATUS, "perfil"), "-");
+    }
+
+    #[test]
+    fn abrir_painel_so_aparece_com_o_arquivo() {
+        let manifesto = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(painel_instalado(&manifesto));
+        assert!(!painel_instalado(&manifesto.with_extension("ausente")));
+        assert!(!painel_instalado(Path::new(env!("CARGO_MANIFEST_DIR"))));
     }
 
     #[test]
