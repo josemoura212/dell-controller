@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -24,7 +24,10 @@ const PERFIS_GRAVADOS: &str = "/var/lib/dell-controller/perfis";
 const PERFIS_GRAVANDO: &str = "/var/lib/dell-controller/perfis.tmp";
 const TAMANHO_MAXIMO: usize = 128;
 const PRAZO: Duration = Duration::from_secs(2);
+const ESPERA: Duration = Duration::from_millis(400);
 const VOLTA: Duration = Duration::from_secs(1);
+
+const _: () = assert!(ESPERA.as_millis() < PRAZO.as_millis());
 
 pub(crate) fn pedir(linha: &str) -> Result<String> {
     let mut conexao = UnixStream::connect(SOCKET)
@@ -96,16 +99,57 @@ fn salvar_perfis(guardados: &Perfis) -> Result<()> {
 }
 
 #[derive(Debug)]
+struct Mudancas {
+    contador: Mutex<u64>,
+    subiu: Condvar,
+}
+
+impl Default for Mudancas {
+    fn default() -> Self {
+        Self {
+            contador: Mutex::new(1),
+            subiu: Condvar::new(),
+        }
+    }
+}
+
+impl Mudancas {
+    fn subir(&self) {
+        let mut contador = travar(&self.contador);
+        *contador = contador.wrapping_add(1);
+        drop(contador);
+        self.subiu.notify_all();
+    }
+
+    fn esperar(&self, visto: u64, prazo: Duration) -> u64 {
+        let contador = travar(&self.contador);
+        let (contador, _) = self
+            .subiu
+            .wait_timeout_while(contador, prazo, |atual| *atual == visto)
+            .unwrap_or_else(PoisonError::into_inner);
+        *contador
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct Servico {
     estado: Mutex<Estado>,
     leitura: Mutex<Leitura>,
     perfis: Mutex<Perfis>,
+    mudancas: Mudancas,
     ordem_de_gravacao: Mutex<()>,
     luz: Sender<Pedido>,
     placa: Arc<Placa>,
 }
 
 impl Servico {
+    fn linha_de_status(&self) -> String {
+        let estado = *travar(&self.estado);
+        let leitura = *travar(&self.leitura);
+        let campos = travar(&self.perfis).campos_do_status(estado);
+        format!("{} {campos}", linha_status(estado, leitura))
+    }
+
     fn enviar_luz(&self, estado: Estado) {
         let pedido = (
             estado.luz,
@@ -120,11 +164,10 @@ impl Servico {
 
     pub(crate) fn executar(&self, comando: Comando) -> String {
         match comando {
-            Comando::Status => {
-                let estado = *travar(&self.estado);
-                let leitura = *travar(&self.leitura);
-                let campos = travar(&self.perfis).campos_do_status(estado);
-                format!("{} {campos}", linha_status(estado, leitura))
+            Comando::Status => self.linha_de_status(),
+            Comando::Aguardar(visto) => {
+                let mudanca = self.mudancas.esperar(visto, ESPERA);
+                format!("{} mudanca={mudanca}", self.linha_de_status())
             }
             Comando::PerfilLista => travar(&self.perfis).lista(),
             Comando::PerfilSalvar(nome) => {
@@ -153,6 +196,7 @@ impl Servico {
             Err(erro) => return format!("erro: {erro:#}"),
         };
         *travar(&self.estado) = novo;
+        self.mudancas.subir();
         self.enviar_luz(novo);
         let gravado = salvar(novo);
         drop(ordem);
@@ -173,6 +217,7 @@ impl Servico {
             Err(erro) => return format!("erro: {erro:#}"),
         };
         *travar(&self.perfis) = novos.clone();
+        self.mudancas.subir();
         let gravado = salvar_perfis(&novos);
         drop(ordem);
         if let Err(erro) = gravado {
@@ -280,6 +325,7 @@ pub(crate) fn rodar() -> Result<()> {
         estado: Mutex::new(estado),
         leitura: Mutex::new(Leitura::default()),
         perfis: Mutex::new(carregar_perfis()),
+        mudancas: Mudancas::default(),
         ordem_de_gravacao: Mutex::new(()),
         luz,
         placa: Arc::new(Placa::default()),
@@ -293,4 +339,46 @@ pub(crate) fn rodar() -> Result<()> {
     thread::Builder::new().spawn(move || aceitar(&clientes, &socket))?;
     servico.controlar();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    const CURTO: Duration = Duration::from_millis(30);
+    const LONGO: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn responde_na_hora_com_contador_antigo() {
+        let mudancas = Mudancas::default();
+        let inicio = Instant::now();
+        assert_eq!(mudancas.esperar(0, LONGO), 1);
+        mudancas.subir();
+        assert_eq!(mudancas.esperar(1, LONGO), 2);
+        assert!(inicio.elapsed() < LONGO);
+    }
+
+    #[test]
+    fn espera_o_prazo_com_contador_atual() {
+        let mudancas = Mudancas::default();
+        let inicio = Instant::now();
+        assert_eq!(mudancas.esperar(1, CURTO), 1);
+        assert!(inicio.elapsed() >= CURTO);
+    }
+
+    #[test]
+    fn acorda_quando_muda_em_outra_thread() {
+        let mudancas = Arc::new(Mudancas::default());
+        let outra = Arc::clone(&mudancas);
+        let inicio = Instant::now();
+        let subida = thread::spawn(move || {
+            thread::sleep(CURTO);
+            outra.subir();
+        });
+        assert_eq!(mudancas.esperar(1, LONGO), 2);
+        assert!(inicio.elapsed() < LONGO);
+        subida.join().unwrap();
+    }
 }
