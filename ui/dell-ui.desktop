@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Dell Controller
+Comment=Modos de energia, temperaturas e luz do teclado do Dell G15
+Exec=dell-ui
+Icon=preferences-system
+Terminal=false
+Categories=System;Settings;
+StartupWMClass=dell-ui

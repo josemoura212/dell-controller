@@ -12,6 +12,7 @@ Substitui o `awccd`, o `thermald` e o `nvidia-powerd` por um serviço só. Foi t
 - Controla a luz do teclado: cor fixa, quatro zonas, respirar, espectro e arco-íris, com brilho e velocidade.
 - Alterna entre automático e máximo pela tecla G.
 - Mostra um ícone na bandeja e avisa quando o modo ou a luz muda.
+- Tem uma janela com temperaturas, modos, cores, brilho e velocidade. A cor muda com o modo: azul no silêncio, roxo no automático e verde no G-Mode.
 
 ## Requisitos
 
@@ -26,6 +27,7 @@ O instalador desliga o `nvidia-powerd`, o `thermald` e o `awccd`, se existirem.
 
 ```bash
 cargo build --release
+(cd ui && cargo build --release)   # opcional: a janela
 pkexec "$PWD/ferramentas/instalar.sh"
 systemctl --user enable --now dell-bandeja dell-avisos
 ```
@@ -89,6 +91,7 @@ O registro do serviço fica em `journalctl -u dell-controller`.
 | `crates/servico` | serviço e comando `dell` |
 | `crates/bandeja` | ícone da bandeja |
 | `crates/teclado` | protocolo USB da luz |
+| `ui` | janela em GPUI, num workspace separado |
 | `ferramentas` | instalação, remoção e teste de carga |
 
 ## Limitações

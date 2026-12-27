@@ -7,6 +7,10 @@ install -Dm755 "$raiz/target/release/dell-bandeja" /usr/local/bin/dell-bandeja
 install -Dm644 "$raiz/crates/bandeja/dell-bandeja.service" /etc/systemd/user/dell-bandeja.service
 install -Dm644 "$raiz/crates/servico/dell-controller.service" /etc/systemd/system/dell-controller.service
 install -Dm644 "$raiz/crates/servico/dell-avisos.service" /etc/systemd/user/dell-avisos.service
+if [[ -x "$raiz/ui/target/release/dell-ui" ]]; then
+    install -Dm755 "$raiz/ui/target/release/dell-ui" /usr/local/bin/dell-ui
+    install -Dm644 "$raiz/ui/dell-ui.desktop" /usr/share/applications/dell-ui.desktop
+fi
 systemctl daemon-reload
 for servico in nvidia-powerd thermald awccd; do
     if systemctl cat "$servico.service" >/dev/null 2>&1; then

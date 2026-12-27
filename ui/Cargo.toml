@@ -1,0 +1,64 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "dell-ui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+gpui-kit = "=0.13.0"
+smol = "=2.0.2"
+
+[lints]
+workspace = true
+
+[workspace.lints.rust]
+warnings                      = "deny"
+unsafe_code                   = "deny"
+unused_extern_crates          = "warn"   # transitional: dep pode entrar no próximo commit
+unused_import_braces          = "deny"
+unused_qualifications         = "deny"
+unreachable_pub               = "deny"
+trivial_casts                 = "deny"
+trivial_numeric_casts         = "deny"
+single_use_lifetimes          = "warn"   # false positives ocasionais
+missing_debug_implementations = "deny"
+
+[workspace.lints.clippy]
+all      = { level = "deny",  priority = -1 }
+pedantic = { level = "deny",  priority = -1 }
+nursery  = { level = "warn",  priority = -1 }
+cargo    = { level = "allow", priority = -1 }   # workspace privado: regras de publicação não se aplicam
+module_name_repetitions  = "allow"   # crate::foo::FooThing é ok
+missing_errors_doc       = "allow"   # "# Errors" em toda fn Result é busywork
+must_use_candidate       = "allow"
+return_self_not_must_use = "allow"   # builders batem nisso o tempo todo
+redundant_pub_crate      = "allow"   # conflita com unreachable_pub: um pede pub(crate) em módulo privado, o outro proíbe
+# missing_panics_doc fica em DENY (via pedantic) — meta é zero panics.
+# Restrição (deny) — todo panic é decisão deliberada e aprovada:
+unwrap_used             = "deny"
+expect_used             = "deny"
+panic                   = "deny"
+unreachable             = "deny"
+todo                    = "deny"
+unimplemented           = "deny"
+indexing_slicing        = "deny"     # use .get()/slices que devolvem Option/Result
+arithmetic_side_effects = "deny"     # use checked_/saturating_/wrapping_ (ou propague Result/Option)
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links  = "deny"
+private_intra_doc_links = "warn"
+
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
