@@ -267,6 +267,7 @@ pub(crate) enum Comando {
     PerfilUsar(Nome),
     PerfilApagar(Nome),
     PerfilLista,
+    Aguardar(u64),
 }
 
 pub(crate) fn ler_brilho(texto: &str) -> Result<u8> {
@@ -274,11 +275,18 @@ pub(crate) fn ler_brilho(texto: &str) -> Result<u8> {
     brilho.with_context(|| format!("brilho inválido: {texto} (use 0 a 100)"))
 }
 
+fn ler_contador(texto: &str) -> Result<u64> {
+    texto
+        .parse()
+        .with_context(|| format!("contador inválido: {texto}"))
+}
+
 impl Comando {
     pub(crate) fn ler(linha: &str) -> Result<Self> {
         let partes: Vec<&str> = linha.split_whitespace().collect();
         Ok(match partes.as_slice() {
             ["status"] => Self::Status,
+            ["aguardar", contador] => Self::Aguardar(ler_contador(contador)?),
             ["modo", "alternar"] => Self::AlternarModo,
             ["modo", modo] => Self::Modo(Modo::ler(modo)?),
             ["luz", "suspender"] => Self::Suspender,
@@ -395,6 +403,7 @@ impl Estado {
             | Comando::PerfilUsar(_)
             | Comando::PerfilApagar(_)
             | Comando::PerfilLista => bail!("comando de perfil não passa pelo estado"),
+            Comando::Aguardar(_) => bail!("aguardar não passa pelo estado"),
         })
     }
 
@@ -634,6 +643,18 @@ mod tests {
 
     fn aplicar(estado: Estado, linha: &str) -> Result<Estado> {
         estado.com(Comando::ler(linha)?)
+    }
+
+    #[test]
+    fn le_aguardar() {
+        assert_eq!(Comando::ler("aguardar 0").unwrap(), Comando::Aguardar(0));
+        assert_eq!(
+            Comando::ler("aguardar 42\n").unwrap(),
+            Comando::Aguardar(42)
+        );
+        for invalida in ["aguardar", "aguardar x", "aguardar -1", "aguardar 1 2"] {
+            assert!(Comando::ler(invalida).is_err(), "{invalida}");
+        }
     }
 
     #[test]

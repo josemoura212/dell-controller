@@ -32,6 +32,8 @@ pkexec "$PWD/ferramentas/instalar.sh"
 systemctl --user enable --now dell-bandeja dell-avisos
 ```
 
+O `dell-avisos` mostra um aviso com ícone, título e uma linha de texto quando o modo, a luz ou o perfil mudam; os ícones ficam em `/usr/local/share/dell-controller/avisos`.
+
 Para remover e religar os serviços anteriores:
 
 ```bash
