@@ -68,6 +68,27 @@ As velocidades salvas aparecem depois das três prontas no menu da bandeja e sob
 
 Perfis têm de 1 a 20 caracteres entre `a-z`, `0-9`, `-` e `_` (só `-` não vale), até 10, e ficam em `/var/lib/dell-controller/perfis`. Um perfil não guarda a lista de velocidades salvas nem a suspensão. O `dell` mostra `perfil` (o primeiro, em ordem alfabética, cujos valores são iguais ao estado atual, ou `-`) e `perfis`. Perfil estragado no arquivo é ignorado e registrado no journal. A bandeja ganha o submenu "Perfis" quando há algum.
 
+### Trocar de perfil sozinho
+
+O `dell avisos` (o serviço `dell-avisos`, não o serviço root) usa um perfil quando um programa entra em foco no Hyprland e devolve o de antes quando ele sai. Sem o arquivo `~/.config/dell-controller/programas` (ou `$XDG_CONFIG_HOME/dell-controller/programas`) ou com ele vazio, nada muda. Exemplo:
+
+```
+# <classe da janela> = <perfil>
+cyberpunk2077.exe = jogo
+steam_app_1091500 = jogo
+
+# perfis para quando não há programa com regra em foco
+@bateria = economia
+@tomada = normal
+```
+
+- A classe vale inteira e sem diferenciar maiúsculas; se houver duas linhas para a mesma classe, vale a primeira. Para descobrir a classe, deixe a janela em foco e rode `hyprctl activewindow` (campo `class`), ou veja todas com `hyprctl clients`.
+- Prioridade: programa em foco com regra, depois `@bateria`/`@tomada`, depois o que estava antes. Só troca depois de 1 segundo no mesmo programa.
+- Ao entrar numa regra vindo de fora de qualquer regra, o perfil em uso é guardado e volta quando a última regra sai. Se o `perfil` do `dell` for `-`, não há o que devolver e a configuração fica como está: salve um perfil do uso normal (`dell perfil salvar normal`) antes.
+- Mudar à mão durante a regra (por exemplo pela bandeja) é respeitado: a regra não é reaplicada enquanto o mesmo programa seguir em foco, e a saída não desfaz a mudança. Dois perfis com valores idênticos também contam como mudança à mão, porque o `dell` só mostra o primeiro em ordem alfabética.
+- O arquivo é relido quando a data de modificação muda. Linha inválida e perfil que não existe vão para `journalctl --user -u dell-avisos`, uma vez por ocorrência. O título da janela nunca é registrado.
+- Precisa do `HYPRLAND_INSTANCE_SIGNATURE` no ambiente do `dell-avisos`. Sem Hyprland ou com o socket fora do ar, tenta de novo com espera de até 30 segundos e os avisos seguem funcionando.
+
 ### Apagar a luz ao ficar parado
 
 No `~/.config/hypr/hypridle.conf`, junto dos outros `listener`:
