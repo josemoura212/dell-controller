@@ -70,4 +70,6 @@ O registro do serviço fica em `journalctl -u dell-controller`.
 
 O protocolo da luz vem do [Dell-G-Series-Controller](https://github.com/cemkaya-mpi/Dell-G-Series-Controller), de Cem Kaya. O código das teclas foi identificado no fonte do [AWCC](https://github.com/tr1xem/AWCC).
 
+O ícone usa o vetor da logo da Alienware publicado pelo [simple-icons](https://github.com/simple-icons/simple-icons) (CC0). Os olhos que acendem seguem a ideia do [alien-tools](https://github.com/T-Troll/alien-tools). Dell e Alienware são marcas da Dell Inc., e este projeto não tem vínculo com a empresa.
+
 Distribuído sob a [GPL-3.0](LICENSE), a mesma licença do projeto de origem.
