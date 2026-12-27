@@ -2,6 +2,8 @@ use std::fmt;
 
 use anyhow::{Context, Result, bail};
 
+use crate::perfis::{Nome, Perfil};
+
 pub(crate) type Cor = [u8; 3];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +22,7 @@ impl Modo {
         }
     }
 
-    fn ler(texto: &str) -> Result<Self> {
+    pub(crate) fn ler(texto: &str) -> Result<Self> {
         match texto {
             "auto" => Ok(Self::Auto),
             "max" => Ok(Self::Max),
@@ -39,7 +41,7 @@ pub(crate) enum Bateria {
 }
 
 impl Bateria {
-    const fn nome(self) -> &'static str {
+    pub(crate) const fn nome(self) -> &'static str {
         match self {
             Self::Igual => "igual",
             Self::Meio => "meio",
@@ -47,7 +49,7 @@ impl Bateria {
         }
     }
 
-    fn ler(texto: &str) -> Result<Self> {
+    pub(crate) fn ler(texto: &str) -> Result<Self> {
         match texto {
             "igual" => Ok(Self::Igual),
             "meio" => Ok(Self::Meio),
@@ -97,7 +99,7 @@ impl Luz {
         })
     }
 
-    fn ler(texto: &str) -> Result<Self> {
+    pub(crate) fn ler(texto: &str) -> Result<Self> {
         let (tipo, cores) = texto.split_once(':').map_or_else(
             || (texto, Vec::new()),
             |(tipo, cores)| (tipo, cores.split(',').collect()),
@@ -139,7 +141,7 @@ impl Velocidade {
         }
     }
 
-    fn ler(texto: &str) -> Result<Self> {
+    pub(crate) fn ler(texto: &str) -> Result<Self> {
         match texto {
             "lenta" => Ok(Self::LENTA),
             "media" => Ok(Self::MEDIA),
@@ -259,9 +261,13 @@ pub(crate) enum Comando {
     Suspender,
     Retomar,
     Bateria(Bateria),
+    PerfilSalvar(Nome),
+    PerfilUsar(Nome),
+    PerfilApagar(Nome),
+    PerfilLista,
 }
 
-fn ler_brilho(texto: &str) -> Result<u8> {
+pub(crate) fn ler_brilho(texto: &str) -> Result<u8> {
     let brilho = texto.parse::<u8>().ok().filter(|valor| *valor <= 100);
     brilho.with_context(|| format!("brilho inválido: {texto} (use 0 a 100)"))
 }
@@ -281,6 +287,10 @@ impl Comando {
             ["velocidade", "salvar"] => Self::SalvarVelocidade,
             ["velocidade", "esquecer", valor] => Self::EsquecerVelocidade(Velocidade::ler(valor)?),
             ["velocidade", valor] => Self::Velocidade(Velocidade::ler(valor)?),
+            ["perfil", "salvar", nome] => Self::PerfilSalvar(Nome::ler(nome)?),
+            ["perfil", "usar", nome] => Self::PerfilUsar(Nome::ler(nome)?),
+            ["perfil", "apagar", nome] => Self::PerfilApagar(Nome::ler(nome)?),
+            ["perfil", "lista"] => Self::PerfilLista,
             _ => bail!("comando inválido: {}", linha.trim()),
         })
     }
@@ -317,7 +327,7 @@ impl Default for Estado {
     }
 }
 
-fn ou_traco<T: fmt::Display>(valor: Option<T>) -> String {
+pub(crate) fn ou_traco<T: fmt::Display>(valor: Option<T>) -> String {
     valor.map_or_else(|| "-".to_owned(), |v| format!("{v}"))
 }
 
@@ -368,7 +378,38 @@ impl Estado {
                 salvas: self.salvas.tirar(velocidade)?,
                 ..self
             },
+            Comando::PerfilSalvar(_)
+            | Comando::PerfilUsar(_)
+            | Comando::PerfilApagar(_)
+            | Comando::PerfilLista => bail!("comando de perfil não passa pelo estado"),
         })
+    }
+
+    pub(crate) const fn perfil(self) -> Perfil {
+        Perfil {
+            modo: self.modo,
+            luz: self.luz,
+            brilho: self.brilho,
+            velocidade: self.velocidade,
+            bateria: self.bateria,
+        }
+    }
+
+    pub(crate) fn com_perfil(self, perfil: Perfil) -> Self {
+        let ultima_luz = perfil
+            .luz
+            .filter(|luz| *luz != Luz::Apagada)
+            .unwrap_or(self.ultima_luz);
+        Self {
+            modo: perfil.modo,
+            luz: perfil.luz,
+            ultima_luz,
+            brilho: perfil.brilho,
+            velocidade: perfil.velocidade,
+            bateria: perfil.bateria,
+            suspensa: false,
+            ..self
+        }
     }
 
     fn com_luz(self, luz: Luz) -> Self {
@@ -502,6 +543,8 @@ fn rotulo(chave: &str) -> (&str, &str) {
         "velocidades" => ("Velocidades salvas", ""),
         "suspensa" => ("Luz suspensa", ""),
         "bateria" => ("Brilho na bateria", ""),
+        "perfil" => ("Perfil", ""),
+        "perfis" => ("Perfis", ""),
         outra => (outra, ""),
     }
 }

@@ -3,6 +3,7 @@ mod comando;
 mod controle;
 mod luz;
 mod maquina;
+mod perfis;
 mod placa;
 mod servidor;
 mod teclas;
