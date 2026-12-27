@@ -100,10 +100,7 @@ impl Maquina {
     pub(crate) fn temperaturas(&self) -> Option<Temperaturas> {
         let cpu = self.cpu_c()?;
         let gpu = self.sensor("temp2_input", 1000)?;
-        Some(Temperaturas {
-            cpu,
-            maior: cpu.max(gpu),
-        })
+        Some(Temperaturas { cpu, placa: gpu })
     }
 
     pub(crate) fn leitura(&self) -> Leitura {

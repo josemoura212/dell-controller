@@ -11,7 +11,9 @@ const WATTS_MINIMOS: u32 = 30;
 const WATTS_MAXIMOS: u32 = 55;
 const VOLTAS_SEM_TEMPERATURA: u8 = 3;
 const CORTE_LIGA: u32 = 95;
+const CORTE_TOTAL: u32 = 98;
 const CORTE_FRIO: u32 = 85;
+const PLACA_QUENTE: u32 = 87;
 const VOLTAS_FRIAS: u8 = 10;
 const VOLTAS_POR_DEGRAU: u8 = 5;
 const DEGRAU_GPU: u32 = 150;
@@ -32,11 +34,17 @@ fn passo_watts(watts: u32, cpu: u32) -> u32 {
     novo.clamp(WATTS_MINIMOS, WATTS_MAXIMOS)
 }
 
-/// Temperaturas em °C: `maior` é o máximo entre processador e placa.
+/// Temperaturas em °C.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Temperaturas {
     pub(crate) cpu: u32,
-    pub(crate) maior: u32,
+    pub(crate) placa: u32,
+}
+
+impl Temperaturas {
+    fn maior(self) -> u32 {
+        self.cpu.max(self.placa)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,9 +66,30 @@ impl Default for Protecao {
     }
 }
 
-fn recuperar_placa(protecao: Protecao, maior: Option<u32>) -> Protecao {
-    if maior.is_none() || protecao.teto_gpu >= TETO_GPU_MAXIMO {
+// Processador quente com a placa fria não freia a placa: no jogo, isso derrubava os quadros.
+fn ajustar_placa(protecao: Protecao, temperaturas: Option<Temperaturas>) -> Protecao {
+    let Some(Temperaturas { cpu, placa }) = temperaturas else {
         return protecao;
+    };
+    let parada = Protecao {
+        voltas: 0,
+        ..protecao
+    };
+    if placa >= CORTE_TOTAL {
+        return Protecao {
+            teto_gpu: TETO_GPU_MINIMO,
+            ..parada
+        };
+    }
+    if placa >= PLACA_QUENTE || cpu >= CORTE_TOTAL {
+        let teto_gpu = protecao
+            .teto_gpu
+            .saturating_sub(DEGRAU_GPU)
+            .max(TETO_GPU_MINIMO);
+        return Protecao { teto_gpu, ..parada };
+    }
+    if placa > CORTE_FRIO || protecao.teto_gpu >= TETO_GPU_MAXIMO {
+        return parada;
     }
     let voltas = protecao.voltas.saturating_add(1);
     if voltas < VOLTAS_POR_DEGRAU {
@@ -70,46 +99,28 @@ fn recuperar_placa(protecao: Protecao, maior: Option<u32>) -> Protecao {
         .teto_gpu
         .saturating_add(DEGRAU_GPU)
         .min(TETO_GPU_MAXIMO);
-    Protecao {
-        voltas: 0,
-        teto_gpu,
-        ..protecao
-    }
+    Protecao { teto_gpu, ..parada }
 }
 
 /// Corte de proteção: devolve o novo estado e o limite de watts do processador.
-pub(crate) fn proteger(anterior: Protecao, watts: u32, maior: Option<u32>) -> (Protecao, u32) {
+pub(crate) fn proteger(
+    anterior: Protecao,
+    watts: u32,
+    temperaturas: Option<Temperaturas>,
+) -> (Protecao, u32) {
+    let ajustada = ajustar_placa(anterior, temperaturas);
+    let maior = temperaturas.map(Temperaturas::maior);
     if !anterior.ligada && maior.is_none_or(|graus| graus < CORTE_LIGA) {
-        return (recuperar_placa(anterior, maior), watts);
+        return (ajustada, watts);
     }
     let cortada = Protecao {
         ligada: true,
         frias: 0,
-        voltas: 0,
-        ..anterior
+        ..ajustada
     };
     match maior {
-        Some(98..) => (
-            Protecao {
-                teto_gpu: TETO_GPU_MINIMO,
-                ..cortada
-            },
-            WATTS_MINIMOS,
-        ),
-        Some(CORTE_LIGA..) => {
-            let teto_gpu = anterior
-                .teto_gpu
-                .saturating_sub(DEGRAU_GPU)
-                .max(TETO_GPU_MINIMO);
-            let watts = watts.saturating_sub(5).max(WATTS_MINIMOS);
-            (
-                Protecao {
-                    teto_gpu,
-                    ..cortada
-                },
-                watts,
-            )
-        }
+        Some(CORTE_TOTAL..) => (cortada, WATTS_MINIMOS),
+        Some(CORTE_LIGA..) => (cortada, watts.saturating_sub(5).max(WATTS_MINIMOS)),
         Some(..=CORTE_FRIO) => {
             let frias = anterior.frias.saturating_add(1);
             (
@@ -173,8 +184,7 @@ impl Termico {
         } else {
             self.falhas.saturating_add(1)
         };
-        let maior = temperaturas.map(|t| t.maior);
-        (self.protecao, self.watts) = proteger(self.protecao, self.watts, maior);
+        (self.protecao, self.watts) = proteger(self.protecao, self.watts, temperaturas);
         if self.falhas >= VOLTAS_SEM_TEMPERATURA {
             return self.ventoinha_no_maximo(WATTS_MINIMOS);
         }
@@ -195,7 +205,7 @@ impl Termico {
             Modo::Max => self.manual(u8::MAX, temperaturas),
             Modo::Auto => {
                 let boost = temperaturas.map_or(self.boost, |t| {
-                    passo_boost(self.boost, curva.boost(t.maior))
+                    passo_boost(self.boost, curva.boost(t.maior()))
                 });
                 self.manual(boost, temperaturas)
             }
@@ -246,12 +256,18 @@ mod tests {
     const fn temperaturas(graus: u32) -> Temperaturas {
         Temperaturas {
             cpu: graus,
-            maior: graus,
+            placa: graus,
         }
     }
 
+    const fn so_processador(cpu: u32) -> Temperaturas {
+        Temperaturas { cpu, placa: 75 }
+    }
+
     fn repetir(protecao: Protecao, graus: u32, voltas: u8) -> Protecao {
-        (0..voltas).fold(protecao, |p, _| proteger(p, 40, Some(graus)).0)
+        (0..voltas).fold(protecao, |p, _| {
+            proteger(p, 40, Some(temperaturas(graus))).0
+        })
     }
 
     #[test]
@@ -293,10 +309,10 @@ mod tests {
 
     #[test]
     fn corte_entra_em_95() {
-        let (quase, watts) = proteger(Protecao::default(), 45, Some(94));
+        let (quase, watts) = proteger(Protecao::default(), 45, Some(so_processador(94)));
         assert!(!quase.ligada);
         assert_eq!(watts, 45);
-        let (cortada, watts) = proteger(quase, watts, Some(95));
+        let (cortada, watts) = proteger(quase, watts, Some(temperaturas(95)));
         assert!(cortada.ligada);
         assert_eq!((cortada.teto_gpu, watts), (1950, 40));
         assert_eq!(repetir(cortada, 96, 20).teto_gpu, 900);
@@ -304,32 +320,61 @@ mod tests {
 
     #[test]
     fn corte_vai_direto_ao_piso_em_98() {
-        let (cortada, watts) = proteger(Protecao::default(), 55, Some(98));
+        let (cortada, watts) = proteger(Protecao::default(), 55, Some(temperaturas(98)));
         assert!(cortada.ligada);
         assert_eq!((cortada.teto_gpu, watts), (900, 30));
     }
 
     #[test]
     fn corte_mantem_entre_86_e_94_e_so_sai_apos_10_voltas_frias() {
-        let cortada = proteger(Protecao::default(), 45, Some(95)).0;
+        let cortada = proteger(Protecao::default(), 45, Some(temperaturas(95))).0;
         for graus in [86, 90, 94] {
-            let (mantida, watts) = proteger(cortada, 40, Some(graus));
+            let (mantida, watts) = proteger(cortada, 40, Some(so_processador(graus)));
             assert_eq!((mantida.ligada, mantida.teto_gpu, watts), (true, 1950, 40));
         }
         let quase = repetir(cortada, 85, 9);
         assert!(quase.ligada);
-        let interrompida = repetir(proteger(quase, 40, Some(86)).0, 85, 9);
+        let interrompida = repetir(proteger(quase, 40, Some(temperaturas(86))).0, 85, 9);
         assert!(interrompida.ligada);
         assert!(!repetir(cortada, 85, 10).ligada);
     }
 
     #[test]
     fn placa_volta_em_degraus_sem_passar_de_2100() {
-        let solta = repetir(proteger(Protecao::default(), 45, Some(98)).0, 60, 10);
-        assert_eq!((solta.ligada, solta.teto_gpu), (false, 900));
-        assert_eq!(repetir(solta, 60, 4).teto_gpu, 900);
-        assert_eq!(repetir(solta, 60, 5).teto_gpu, 1050);
+        let solta = repetir(
+            proteger(Protecao::default(), 45, Some(temperaturas(98))).0,
+            60,
+            10,
+        );
+        assert_eq!((solta.ligada, solta.teto_gpu), (false, 1200));
+        assert_eq!(repetir(solta, 60, 4).teto_gpu, 1200);
+        assert_eq!(repetir(solta, 60, 5).teto_gpu, 1350);
         assert_eq!(repetir(solta, 60, 200).teto_gpu, 2100);
+    }
+
+    #[test]
+    fn processador_quente_nao_freia_a_placa_antes_de_98() {
+        let (cortada, watts) = proteger(Protecao::default(), 55, Some(so_processador(97)));
+        assert_eq!((cortada.ligada, cortada.teto_gpu, watts), (true, 2100, 50));
+        let (cortada, watts) = proteger(cortada, watts, Some(so_processador(98)));
+        assert_eq!((cortada.teto_gpu, watts), (1950, 30));
+    }
+
+    #[test]
+    fn placa_quente_freia_sozinha_a_partir_de_87() {
+        let placa = |placa| Some(Temperaturas { cpu: 70, placa });
+        let morna = proteger(Protecao::default(), 55, placa(86)).0;
+        assert_eq!((morna.ligada, morna.teto_gpu), (false, 2100));
+        let (quente, watts) = proteger(morna, 55, placa(87));
+        assert_eq!((quente.ligada, quente.teto_gpu, watts), (false, 1950, 55));
+        let parada = (0..20).fold(quente, |p, _| proteger(p, 55, placa(86)).0);
+        assert_eq!(parada.teto_gpu, 1950);
+    }
+
+    #[test]
+    fn sem_temperatura_o_teto_da_placa_nao_muda() {
+        let quente = proteger(Protecao::default(), 55, Some(temperaturas(95))).0;
+        assert_eq!(proteger(quente, 50, None).0.teto_gpu, 1950);
     }
 
     #[test]
