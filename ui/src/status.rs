@@ -1,6 +1,48 @@
 use std::fmt;
 
-use crate::velocidade;
+use crate::{perfil, velocidade};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Curva {
+    Padrao,
+    Silenciosa,
+    Livre,
+}
+
+impl Curva {
+    pub(crate) const PRONTAS: [Self; 2] = [Self::Padrao, Self::Silenciosa];
+
+    pub(crate) fn ler(texto: &str) -> Option<Self> {
+        match texto {
+            "padrao" => Some(Self::Padrao),
+            "silenciosa" => Some(Self::Silenciosa),
+            pontos => pontos.split(',').all(ponto_valido).then_some(Self::Livre),
+        }
+    }
+
+    pub(crate) const fn comando(self) -> Option<&'static str> {
+        match self {
+            Self::Padrao => Some("curva padrao"),
+            Self::Silenciosa => Some("curva silenciosa"),
+            Self::Livre => None,
+        }
+    }
+
+    pub(crate) const fn rotulo(self) -> &'static str {
+        match self {
+            Self::Padrao => "Padrão",
+            Self::Silenciosa => "Silenciosa",
+            Self::Livre => "Livre",
+        }
+    }
+}
+
+fn ponto_valido(ponto: &str) -> bool {
+    let Some((graus, reforco)) = ponto.split_once(':') else {
+        return false;
+    };
+    graus.parse::<u8>().is_ok() && reforco.parse::<u8>().is_ok()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Modo {
@@ -217,6 +259,9 @@ pub(crate) struct Status {
     pub(crate) corte: Option<bool>,
     pub(crate) velocidade: Option<u16>,
     pub(crate) velocidades: Option<Vec<u16>>,
+    pub(crate) curva: Option<Curva>,
+    pub(crate) perfil: Option<String>,
+    pub(crate) perfis: Option<Vec<String>>,
 }
 
 impl Status {
@@ -228,7 +273,7 @@ impl Status {
                 .split_once('=')
                 .ok_or_else(|| format!("resposta inválida: {linha}"))?;
             tem_modo |= chave == "modo";
-            if valor != "-" || chave == "velocidades" {
+            if valor != "-" || matches!(chave, "velocidades" | "perfis") {
                 status
                     .guardar(chave, valor)
                     .ok_or_else(|| format!("valor inválido em {par}"))?;
@@ -267,6 +312,9 @@ impl Status {
             }
             "velocidade" => self.velocidade = Some(velocidade::ler(valor)?),
             "velocidades" => self.velocidades = Some(velocidade::ler_lista(valor)?),
+            "curva" => self.curva = Some(Curva::ler(valor)?),
+            "perfil" => self.perfil = Some(valor.to_owned()),
+            "perfis" => self.perfis = Some(perfil::ler_lista(valor)),
             _ => {}
         }
         Some(())
@@ -306,7 +354,7 @@ impl Status {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cor, Faixa, Luz, Modo, Status, arredondar};
+    use super::{Cor, Curva, Faixa, Luz, Modo, Status, arredondar};
 
     #[test]
     fn status_completo() {
@@ -340,6 +388,53 @@ mod tests {
     fn velocidade_invalida() {
         assert!(Status::ler("modo=auto velocidade=100").is_err());
         assert!(Status::ler("modo=auto velocidades=1800,x").is_err());
+    }
+
+    #[test]
+    fn le_a_curva() {
+        assert_eq!(Curva::ler("padrao"), Some(Curva::Padrao));
+        assert_eq!(Curva::ler("silenciosa"), Some(Curva::Silenciosa));
+        assert_eq!(Curva::ler("50:0,65:40,86:255"), Some(Curva::Livre));
+        for invalida in ["", "rapida", "50:0,", "50", "50:256", "x:0", "50:0;65:40"] {
+            assert_eq!(Curva::ler(invalida), None, "{invalida}");
+        }
+        assert_eq!(Curva::Padrao.comando(), Some("curva padrao"));
+        assert_eq!(Curva::Silenciosa.comando(), Some("curva silenciosa"));
+        assert_eq!(Curva::Livre.comando(), None);
+    }
+
+    #[test]
+    fn curva_do_status() {
+        let livre = Status::ler("modo=auto curva=50:0,65:40,86:255").unwrap();
+        assert_eq!(livre.curva, Some(Curva::Livre));
+        let pronta = Status::ler("modo=auto curva=silenciosa").unwrap();
+        assert_eq!(pronta.curva, Some(Curva::Silenciosa));
+        assert_eq!(Status::ler("modo=auto").unwrap().curva, None);
+        assert!(Status::ler("modo=auto curva=xyz").is_err());
+    }
+
+    #[test]
+    fn perfil_e_perfis_do_status() {
+        let status = Status::ler("modo=auto perfil=noite perfis=jogo,noite").unwrap();
+        assert_eq!(status.perfil.as_deref(), Some("noite"));
+        assert_eq!(
+            status.perfis,
+            Some(vec!["jogo".to_owned(), "noite".to_owned()])
+        );
+    }
+
+    #[test]
+    fn sem_perfil_atual_e_sem_perfis_gravados() {
+        let status = Status::ler("modo=auto perfil=- perfis=-").unwrap();
+        assert_eq!(status.perfil, None);
+        assert_eq!(status.perfis, Some(Vec::new()));
+    }
+
+    #[test]
+    fn servico_antigo_sem_perfis() {
+        let status = Status::ler("modo=auto cpu_c=60").unwrap();
+        assert_eq!(status.perfil, None);
+        assert_eq!(status.perfis, None);
     }
 
     #[test]

@@ -102,11 +102,14 @@ fn enfileirar(comandos: &mut Vec<String>, novo: String) {
 }
 
 /// Salvar e esquecer mudam a lista, não a velocidade: um não substitui o outro nem o ajuste da barra.
+/// Cada comando de perfil vale por si: usar um e salvar outro no mesmo instante são dois pedidos.
 fn chave(comando: &str) -> &str {
     let Some((verbo, resto)) = comando.split_once(' ') else {
         return comando;
     };
-    if verbo == "velocidade" && matches!(resto.split(' ').next(), Some("salvar" | "esquecer")) {
+    let muda_a_lista =
+        verbo == "velocidade" && matches!(resto.split(' ').next(), Some("salvar" | "esquecer"));
+    if muda_a_lista || verbo == "perfil" {
         comando
     } else {
         verbo
@@ -170,6 +173,27 @@ mod tests {
             enfileirar(&mut comandos, novo.to_owned());
         }
         assert_eq!(comandos, ["luz fixa FF0000", "brilho 30"]);
+    }
+
+    #[test]
+    fn perfis_nao_se_substituem_mas_curva_vale_a_ultima() {
+        let mut comandos = Vec::new();
+        for novo in [
+            "perfil usar jogo",
+            "perfil salvar noite",
+            "curva padrao",
+            "curva silenciosa",
+        ] {
+            enfileirar(&mut comandos, novo.to_owned());
+        }
+        assert_eq!(
+            comandos,
+            [
+                "perfil usar jogo",
+                "perfil salvar noite",
+                "curva silenciosa"
+            ]
+        );
     }
 
     #[test]
