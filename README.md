@@ -6,7 +6,7 @@ Substitui o `awccd`, o `thermald` e o `nvidia-powerd` por um serviço só. Foi t
 
 ## O que faz
 
-- Ajusta as ventoinhas pela temperatura e o limite do processador entre 30 e 55 W, ou até 70 W no G-Mode.
+- Ajusta as ventoinhas pela temperatura e o limite do processador entre 30 e 55 W, ou até 70 W no G-Mode. Os dois máximos podem ser mudados com `dell limite`.
 - Define a resposta do processador em cada modo: rápida no G-Mode, equilibrada no Auto e econômica no Silêncio. Esse ajuste vale por cima do perfil de energia escolhido no sistema.
 - Limita os picos do processador pelo calor: o limite contínuo mais 1 W para cada grau abaixo de 90 °C.
 - A partir de 95 °C no processador ou na placa, põe as ventoinhas no máximo e reduz os watts do processador; em 98 °C, vai direto a 30 W. Só sai do corte depois de 10 segundos seguidos em 85 °C ou menos.
@@ -63,6 +63,8 @@ dell luz retomar                              # volta ao efeito, brilho e veloci
 dell bateria meio                             # brilho fora da tomada: igual, meio (padrão) ou apagada
 dell curva padrao                             # curva da ventoinha no automático: padrao ou silenciosa
 dell curva 50:0 65:40 75:110 82:200 86:255    # livre: de 2 a 6 pontos temperatura:reforço
+dell limite max 85                            # watts máximos do processador no G-Mode (ou auto), de 30 a 130
+dell frequencia auto 87                       # teto da frequência no Auto (ou max), de 50 a 100%
 dell perfil salvar noite                      # grava modo, luz, brilho, velocidade, bateria e curva; mesmo nome substitui
 dell perfil usar noite                        # aplica tudo de uma vez e retoma a luz se estava suspensa
 dell perfil apagar noite

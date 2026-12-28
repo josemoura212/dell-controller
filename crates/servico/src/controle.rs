@@ -1,5 +1,6 @@
 use crate::comando::Modo;
 use crate::curva::Curva;
+use crate::limites::Limites;
 
 pub(crate) const PERFIL_MANUAL: &str = "custom";
 pub(crate) const PERFIL_SILENCIO: &str = "quiet";
@@ -8,8 +9,6 @@ pub(crate) const PERFIL_NORMAL: &str = "balanced";
 const DESCIDA_POR_VOLTA: u8 = 6;
 pub(crate) const WATTS_INICIAIS: u32 = 45;
 const WATTS_MINIMOS: u32 = 30;
-const WATTS_MAXIMOS: u32 = 55;
-const WATTS_MAXIMOS_G_MODE: u32 = 70;
 /// Limite curto que o firmware usa neste notebook.
 pub(crate) const PICO_DE_FABRICA: u32 = 191;
 const CPU_SEM_FOLGA: u32 = 90;
@@ -157,6 +156,7 @@ pub(crate) struct Alvo {
 
 #[derive(Debug)]
 pub(crate) struct Termico {
+    pub(crate) limites: Limites,
     boost: u8,
     watts: u32,
     folga: u32,
@@ -169,6 +169,7 @@ pub(crate) struct Termico {
 impl Default for Termico {
     fn default() -> Self {
         Self {
+            limites: Limites::default(),
             boost: 0,
             watts: WATTS_INICIAIS,
             folga: 0,
@@ -217,12 +218,12 @@ impl Termico {
                 let boost = self.zerar_boost.then_some(0);
                 self.alvo(PERFIL_SILENCIO, boost, WATTS_MINIMOS)
             }
-            Modo::Max => self.manual(u8::MAX, WATTS_MAXIMOS_G_MODE, temperaturas),
+            Modo::Max => self.manual(u8::MAX, self.limites.watts_max(), temperaturas),
             Modo::Auto => {
                 let boost = temperaturas.map_or(self.boost, |t| {
                     passo_boost(self.boost, curva.boost(t.maior()))
                 });
-                self.manual(boost, WATTS_MAXIMOS, temperaturas)
+                self.manual(boost, self.limites.watts_auto(), temperaturas)
             }
         }
     }
