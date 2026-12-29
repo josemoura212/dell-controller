@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-use crate::comando::{Comando, Estado, Leitura, Modo, linha_status};
+use crate::comando::{Comando, Estado, Leitura, linha_status};
 use crate::controle::Termico;
 use crate::luz::Pedido;
 use crate::maquina::{self, Consumo, Maquina};
@@ -235,7 +235,13 @@ impl Servico {
         loop {
             let maquina = Maquina::descobrir();
             let temperaturas = maquina.temperaturas();
-            let Estado { modo, curva, .. } = *travar(&self.estado);
+            let Estado {
+                modo,
+                curva,
+                limites,
+                ..
+            } = *travar(&self.estado);
+            termico.limites = limites;
             let alvo = termico.passo(modo, curva, temperaturas);
             self.placa.definir_teto(alvo.teto_gpu);
             let aplicacao = maquina.aplicar(alvo);
@@ -244,8 +250,8 @@ impl Servico {
             }
             let mut erros = aplicacao.erros;
             erros.extend(maquina::definir_energia(modo.energia()));
-            if modo != Modo::Silencio {
-                erros.extend(maquina::liberar_frequencia());
+            if let Some(teto) = limites.frequencia(modo) {
+                erros.extend(maquina::limitar_frequencia(teto));
             }
             if temperaturas.is_none() {
                 erros.push("leitura de temperatura falhou".to_owned());
@@ -318,7 +324,7 @@ fn aceitar(servico: &Arc<Servico>, socket: &UnixListener) {
 }
 
 pub(crate) fn rodar() -> Result<()> {
-    for erro in maquina::liberar_frequencia() {
+    for erro in maquina::limitar_frequencia(100) {
         registrar(&erro);
     }
     let estado = carregar();

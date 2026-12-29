@@ -21,6 +21,8 @@ const PICO: &str = "/sys/class/powercap/intel-rapl-mmio:0/constraint_1_power_lim
 const ENERGIA: &str = "/sys/class/powercap/intel-rapl:0/energy_uj";
 const CPUS: &str = "/sys/devices/system/cpu";
 const MICRO: u64 = 1_000_000;
+// O processador só anda de 100 em 100 MHz.
+const PASSO_KHZ: u64 = 100_000;
 
 fn ler(caminho: &Path) -> Result<String> {
     let texto =
@@ -198,6 +200,7 @@ pub(crate) fn restaurar() -> Result<()> {
     anotar(&mut erros, limitar(PICO, PICO_DE_FABRICA));
     anotar(&mut erros, placa::aplicar_teto(TETO_GPU_MAXIMO));
     erros.extend(definir_energia(ENERGIA_EQUILIBRADA));
+    erros.extend(limitar_frequencia(100));
     if !erros.is_empty() {
         bail!("{}", erros.join("; "));
     }
@@ -217,11 +220,24 @@ pub(crate) fn definir_energia(preferencia: &str) -> Vec<String> {
     erros
 }
 
-pub(crate) fn liberar_frequencia() -> Vec<String> {
+fn teto_em_khz(maximo: u64, percentual: u32) -> Option<u64> {
+    if percentual >= 100 {
+        return Some(maximo);
+    }
+    maximo
+        .checked_mul(u64::from(percentual))?
+        .checked_div(100 * PASSO_KHZ)?
+        .checked_mul(PASSO_KHZ)
+}
+
+pub(crate) fn limitar_frequencia(percentual: u32) -> Vec<String> {
     let mut erros = Vec::new();
     for pasta in frequencias() {
-        let resultado = ler(&pasta.join("cpuinfo_max_freq"))
-            .and_then(|maximo| ajustar(&pasta.join("scaling_max_freq"), &maximo));
+        let resultado = ler(&pasta.join("cpuinfo_max_freq")).and_then(|maximo| {
+            let teto =
+                teto_em_khz(maximo.parse()?, percentual).context("frequência máxima inválida")?;
+            ajustar(&pasta.join("scaling_max_freq"), &teto.to_string())
+        });
         anotar(&mut erros, resultado);
     }
     erros
@@ -235,6 +251,13 @@ mod tests {
     fn watts_saem_da_energia_gasta_no_intervalo() {
         assert_eq!(watts(1_000_000, 71_000_000, 1_000_000), Some(70));
         assert_eq!(watts(0, 35_000_000, 500_000), Some(70));
+    }
+
+    #[test]
+    fn teto_de_frequencia_cai_no_passo_de_100_mhz() {
+        assert_eq!(teto_em_khz(4_600_000, 100), Some(4_600_000));
+        assert_eq!(teto_em_khz(4_600_000, 87), Some(4_000_000));
+        assert_eq!(teto_em_khz(3_400_000, 87), Some(2_900_000));
     }
 
     #[test]

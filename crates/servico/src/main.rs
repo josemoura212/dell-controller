@@ -3,6 +3,7 @@ mod avisos;
 mod comando;
 mod controle;
 mod curva;
+mod limites;
 mod luz;
 mod maquina;
 mod perfis;

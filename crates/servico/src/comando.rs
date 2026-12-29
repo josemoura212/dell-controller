@@ -3,6 +3,7 @@ use std::fmt;
 use anyhow::{Context, Result, bail};
 
 use crate::curva::Curva;
+use crate::limites::{Ajuste, Limites};
 use crate::perfis::{Nome, Perfil};
 
 pub(crate) type Cor = [u8; 3];
@@ -274,6 +275,7 @@ pub(crate) enum Comando {
     Retomar,
     Bateria(Bateria),
     Curva(Curva),
+    Limite(Modo, Ajuste),
     PerfilSalvar(Nome),
     PerfilUsar(Nome),
     PerfilApagar(Nome),
@@ -306,6 +308,10 @@ impl Comando {
             ["brilho", valor] => Self::Brilho(ler_brilho(valor)?),
             ["bateria", valor] => Self::Bateria(Bateria::ler(valor)?),
             ["curva", pontos @ ..] => Self::Curva(Curva::ler(pontos)?),
+            ["limite", modo, watts] => Self::Limite(Modo::ler(modo)?, Ajuste::watts(watts)?),
+            ["frequencia", modo, valor] => {
+                Self::Limite(Modo::ler(modo)?, Ajuste::frequencia(valor)?)
+            }
             ["velocidade", "salvar"] => Self::SalvarVelocidade,
             ["velocidade", "esquecer", valor] => Self::EsquecerVelocidade(Velocidade::ler(valor)?),
             ["velocidade", valor] => Self::Velocidade(Velocidade::ler(valor)?),
@@ -330,6 +336,7 @@ pub(crate) struct Estado {
     salvas: Salvas,
     pub(crate) bateria: Bateria,
     pub(crate) curva: Curva,
+    pub(crate) limites: Limites,
     /// Passageira: não vai para o arquivo, então um reinício volta com a luz escolhida.
     suspensa: bool,
 }
@@ -346,6 +353,7 @@ impl Default for Estado {
             salvas: Salvas::default(),
             bateria: Bateria::Meio,
             curva: Curva::padrao(),
+            limites: Limites::default(),
             suspensa: false,
         }
     }
@@ -402,6 +410,10 @@ impl Estado {
             },
             Comando::Bateria(bateria) => Self { bateria, ..self },
             Comando::Curva(curva) => Self { curva, ..self },
+            Comando::Limite(modo, ajuste) => Self {
+                limites: self.limites.com(modo, ajuste)?,
+                ..self
+            },
             Comando::SalvarVelocidade => Self {
                 salvas: self.salvas.guardar(self.velocidade)?,
                 ..self
@@ -475,11 +487,12 @@ impl Estado {
 
     pub(crate) fn gravar(self) -> String {
         format!(
-            "modo={}\nluz={}\nultima_luz={}\nbrilho={}\nvelocidade={}\nvelocidades={}\nbateria={}\ncurva={}\n",
+            "modo={}\nluz={}\nultima_luz={}\nbrilho={}\n{}\nvelocidade={}\nvelocidades={}\nbateria={}\ncurva={}\n",
             self.modo.nome(),
             ou_traco(self.luz),
             self.ultima_luz,
             ou_traco(self.brilho),
+            self.limites.campos("\n"),
             self.velocidade,
             self.salvas,
             self.bateria.nome(),
@@ -520,6 +533,7 @@ impl Estado {
             salvas: campo("velocidades").map_or_default(Salvas::ler),
             bateria: campo("bateria").and_then(Bateria::ler).unwrap_or_default(),
             curva: curva_gravada(texto).unwrap_or_default(),
+            limites: Limites::ler(campo),
             suspensa: false,
         })
     }
@@ -544,7 +558,7 @@ pub(crate) struct Leitura {
 pub(crate) fn linha_status(estado: Estado, leitura: Leitura) -> String {
     format!(
         "modo={} cpu_c={} gpu_c={} cpu_rpm={} gpu_rpm={} boost={} limite_w={} cpu_w={} cpu_mhz={} \
-         luz={} brilho={} gpu_mhz={} gpu_w={} gpu_limite_w={} corte={} velocidade={} velocidades={} \
+         luz={} brilho={} gpu_mhz={} gpu_w={} gpu_limite_w={} corte={} {} velocidade={} velocidades={} \
          suspensa={} bateria={} curva={}",
         estado.modo.nome(),
         ou_traco(leitura.cpu_c),
@@ -561,6 +575,7 @@ pub(crate) fn linha_status(estado: Estado, leitura: Leitura) -> String {
         ou_traco(leitura.gpu_w),
         ou_traco(leitura.gpu_limite_w),
         if leitura.corte { "sim" } else { "nao" },
+        estado.limites.campos(" "),
         estado.velocidade,
         estado.salvas,
         if estado.suspensa { "sim" } else { "nao" },
@@ -591,6 +606,10 @@ fn rotulo(chave: &str) -> (&str, &str) {
         "suspensa" => ("Luz suspensa", ""),
         "bateria" => ("Brilho na bateria", ""),
         "curva" => ("Curva da ventoinha", ""),
+        "limite_auto" => ("Máximo do processador no Auto", " W"),
+        "limite_max" => ("Máximo do processador no G-Mode", " W"),
+        "frequencia_auto" => ("Teto de frequência no Auto", "%"),
+        "frequencia_max" => ("Teto de frequência no G-Mode", "%"),
         "perfil" => ("Perfil", ""),
         "perfis" => ("Perfis", ""),
         outra => (outra, ""),
@@ -794,6 +813,7 @@ mod tests {
             linha_status(estado, leitura),
             "modo=auto cpu_c=72 gpu_c=- cpu_rpm=- gpu_rpm=- boost=122 limite_w=- cpu_w=- cpu_mhz=- \
              luz=fixa:FFFFFF brilho=80 gpu_mhz=- gpu_w=- gpu_limite_w=- corte=nao \
+             limite_auto=55 limite_max=70 frequencia_auto=100 frequencia_max=100 \
              velocidade=media velocidades=- suspensa=nao bateria=meio curva=padrao"
         );
     }
