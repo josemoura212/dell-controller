@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 
@@ -17,6 +18,7 @@ const PERFIS: &str = "/sys/class/platform-profile";
 const ZONAS_TERMICAS: &str = "/sys/class/thermal";
 const LIMITE: &str = "/sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw";
 const PICO: &str = "/sys/class/powercap/intel-rapl-mmio:0/constraint_1_power_limit_uw";
+const ENERGIA: &str = "/sys/class/powercap/intel-rapl:0/energy_uj";
 const CPUS: &str = "/sys/devices/system/cpu";
 const MICRO: u64 = 1_000_000;
 
@@ -68,6 +70,25 @@ fn frequencias() -> impl Iterator<Item = PathBuf> {
     entradas(CPUS)
         .map(|cpu| cpu.join("cpufreq"))
         .filter(|pasta| pasta.join("cpuinfo_max_freq").exists())
+}
+
+fn watts(antes: u64, agora: u64, micros: u64) -> Option<u32> {
+    let gasto = agora.checked_sub(antes)?;
+    u32::try_from(gasto.checked_div(micros)?).ok()
+}
+
+/// Consumo real do processador, tirado do contador de energia entre uma volta e outra.
+#[derive(Debug, Default)]
+pub(crate) struct Consumo(Option<(u64, Instant)>);
+
+impl Consumo {
+    pub(crate) fn medir(&mut self) -> Option<u32> {
+        let energia = ler(Path::new(ENERGIA)).ok()?.parse().ok()?;
+        let agora = Instant::now();
+        let (antes, quando) = self.0.replace((energia, agora))?;
+        let micros = u64::try_from(agora.duration_since(quando).as_micros()).ok()?;
+        watts(antes, energia, micros)
+    }
 }
 
 #[derive(Debug)]
@@ -204,4 +225,21 @@ pub(crate) fn liberar_frequencia() -> Vec<String> {
         anotar(&mut erros, resultado);
     }
     erros
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watts_saem_da_energia_gasta_no_intervalo() {
+        assert_eq!(watts(1_000_000, 71_000_000, 1_000_000), Some(70));
+        assert_eq!(watts(0, 35_000_000, 500_000), Some(70));
+    }
+
+    #[test]
+    fn contador_que_deu_a_volta_nao_vira_consumo() {
+        assert_eq!(watts(262_000_000_000, 5_000_000, 1_000_000), None);
+        assert_eq!(watts(0, 1, 0), None);
+    }
 }

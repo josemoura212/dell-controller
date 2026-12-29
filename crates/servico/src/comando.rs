@@ -533,6 +533,7 @@ pub(crate) struct Leitura {
     pub(crate) gpu_rpm: Option<u32>,
     pub(crate) boost: Option<u32>,
     pub(crate) limite_w: Option<u32>,
+    pub(crate) cpu_w: Option<u32>,
     pub(crate) cpu_mhz: Option<u32>,
     pub(crate) gpu_mhz: Option<u32>,
     pub(crate) gpu_w: Option<u32>,
@@ -542,7 +543,7 @@ pub(crate) struct Leitura {
 
 pub(crate) fn linha_status(estado: Estado, leitura: Leitura) -> String {
     format!(
-        "modo={} cpu_c={} gpu_c={} cpu_rpm={} gpu_rpm={} boost={} limite_w={} cpu_mhz={} \
+        "modo={} cpu_c={} gpu_c={} cpu_rpm={} gpu_rpm={} boost={} limite_w={} cpu_w={} cpu_mhz={} \
          luz={} brilho={} gpu_mhz={} gpu_w={} gpu_limite_w={} corte={} velocidade={} velocidades={} \
          suspensa={} bateria={} curva={}",
         estado.modo.nome(),
@@ -552,6 +553,7 @@ pub(crate) fn linha_status(estado: Estado, leitura: Leitura) -> String {
         ou_traco(leitura.gpu_rpm),
         ou_traco(leitura.boost),
         ou_traco(leitura.limite_w),
+        ou_traco(leitura.cpu_w),
         ou_traco(leitura.cpu_mhz),
         ou_traco(estado.luz),
         ou_traco(estado.brilho),
@@ -576,6 +578,7 @@ fn rotulo(chave: &str) -> (&str, &str) {
         "gpu_rpm" => ("Ventoinha da placa", " rpm"),
         "boost" => ("Reforço das ventoinhas (0 a 255)", ""),
         "limite_w" => ("Limite do processador", " W"),
+        "cpu_w" => ("Consumo do processador", " W"),
         "cpu_mhz" => ("Frequência do processador", " MHz"),
         "luz" => ("Luz", ""),
         "brilho" => ("Brilho", "%"),
@@ -789,7 +792,7 @@ mod tests {
         };
         assert_eq!(
             linha_status(estado, leitura),
-            "modo=auto cpu_c=72 gpu_c=- cpu_rpm=- gpu_rpm=- boost=122 limite_w=- cpu_mhz=- \
+            "modo=auto cpu_c=72 gpu_c=- cpu_rpm=- gpu_rpm=- boost=122 limite_w=- cpu_w=- cpu_mhz=- \
              luz=fixa:FFFFFF brilho=80 gpu_mhz=- gpu_w=- gpu_limite_w=- corte=nao \
              velocidade=media velocidades=- suspensa=nao bateria=meio curva=padrao"
         );
